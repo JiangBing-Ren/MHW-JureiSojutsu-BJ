@@ -1,0 +1,57 @@
+#pragma once
+// ============================================================================
+//  overlay.h —— 把面板画到游戏画面上（DX11）
+//
+//  D3D11 和 D3D12 都支持（游戏的「DirectX 12」开关开不开都能用）。
+//  挂的是交换链虚表里的 Present / ResizeBuffers 两项（同一个类的交换链共用一张虚表，
+//  拿临时建的交换链就能找到它）。不改函数开头的字节：Steam 叠加层之类挂了 Present
+//  函数本身的话，我们调用原指针时自然经过它们，大家串在一起互不干扰。
+//  面板关着的时候 Present 里什么都不做，零开销。
+//
+//  卡点猎人另有「特效层」：开着时每帧也画（判定字样），但不拦键鼠、不动光标和输入法。
+//  面板和特效层都关着时，钩子还回去。
+// ============================================================================
+#include <string>
+#include <vector>
+
+namespace overlay {
+
+struct Callbacks {
+    void (*init)(float scale) = nullptr;           // ImGui 上下文建好之后（渲染线程）
+    void (*opened)() = nullptr;                    // 面板刚打开（渲染线程）
+    void (*draw)(float w, float h) = nullptr;      // 每帧（渲染线程，面板开着时）
+    void (*fx)(float w, float h) = nullptr;        // 每帧（渲染线程，特效层开着时；画在面板下面）
+};
+
+bool Install(const Callbacks& cb, std::string& err);
+void SetOpen(bool open);
+void SetFx(bool on);   // 特效层
+// 面板开着时游戏窗口上默认不挂输入法；want = 正在打字（全队消息），要挂上
+void SetImeWanted(bool want);
+// 打字时输入法正在打的拼音、当前页的候选词（UTF-8）。输入法自己的候选窗口在游戏里出不来，由面板画
+struct ImeText {
+    std::string comp;
+    std::vector<std::string> cands;
+    int sel = -1;   // 当前页里选中的是第几个，-1 = 没有
+};
+ImeText GetImeText();
+std::string DebugImeRaw();   // 诊断：输入法最近一次给候选表时的原始数
+// 预览 / 测试用：直接塞一份
+void SetDebugImeText(const wchar_t* comp, const std::vector<std::wstring>& cands, int sel);
+bool IsOpen();
+// 面板关着时，游戏窗口的每条消息先问它：返回 true 就不给游戏（操控时挡猎人的键鼠用）。
+// 窗口过程是画面挂钩第一次画的时候才换上的
+void SetMessageFilter(bool (*fn)(unsigned msg, unsigned long long wparam, long long lparam));
+bool Failed();   // 渲染端初始化失败（比如游戏开的是 DX12），面板不可用；这时 IsOpen() 一直是 false
+// 主循环里每一轮调：面板 / 特效开了好几秒还没画出过一帧（游戏没走我们挂的 Present）就先关掉，
+// 免得面板看不见、输入却一直被挡着。返回 true = 刚关掉（不算彻底失败，之后还能再开）
+bool Watchdog();
+
+// 测试用：每帧画完、交给游戏 Present 之前回调一次，参数是 ID3D11Texture2D*（后台缓冲）
+void SetDebugAfterDraw(void (*fn)(void* backbuffer));
+// 测试用：让拿交换链虚表的办法装作失败。1 = 带窗口的办法，2 = 不带窗口的办法，3 = 都失败
+void SetDebugVtableFail(int mask);
+// 同上，D3D12：参数是 ID3D12Resource*（后台缓冲，处于 PRESENT 状态）和 ID3D12CommandQueue*（游戏的队列）
+void SetDebugAfterDraw12(void (*fn)(void* backbuffer, void* queue));
+
+} // namespace overlay
