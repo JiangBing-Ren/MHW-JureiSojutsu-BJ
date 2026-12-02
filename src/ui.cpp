@@ -759,7 +759,7 @@ void PageSettings(Model& m)
     CaptureHint();
 
     ImGui::Dummy(ImVec2(0, 14 * S));
-    Text(fReg, szSmall, kFaint, ("黑龙操控 " + m.version).c_str());
+    Text(fReg, szSmall, kFaint, ("咒灵操术 " + m.version).c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -936,7 +936,7 @@ void Draw(Model& m, float screenW, float screenH)
     const ImGuiWindowFlags wf = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    const bool shown = ImGui::Begin("FatalisControl##settings", nullptr, wf);
+    const bool shown = ImGui::Begin("JureiSojutsu##settings", nullptr, wf);
     ImGui::PopStyleVar();
     if (!shown) { ImGui::End(); return; }
     if (ImGui::IsWindowAppearing()) ImGui::SetWindowFocus();

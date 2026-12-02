@@ -73,7 +73,7 @@ void Chat(const std::string& utf8)
     Log("[chat] %s", utf8.c_str());
     std::lock_guard<std::mutex> lk(g_chatMx);
     if (g_chat.size() < 16) g_chat.push_back(utf8);
-    static const std::string kPrefix = "黑龙操控：";   // 面板里不用再写一遍是谁说的
+    static const std::string kPrefix = "咒灵操术：";   // 面板里不用再写一遍是谁说的
     g_last = utf8.compare(0, kPrefix.size(), kPrefix) == 0 ? utf8.substr(kPrefix.size()) : utf8;
     g_lastAt = ::GetTickCount64();
 }

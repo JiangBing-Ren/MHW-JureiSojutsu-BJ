@@ -474,7 +474,7 @@ std::vector<HMODULE> ListModules(int& viaPsapi, int& viaSnap)
     auto add = [&](HMODULE m) {
         if (m && std::find(mods.begin(), mods.end(), m) == mods.end()) mods.push_back(m);
     };
-    for (const wchar_t* n : {L"BetterINQ.dll", L"FatalisControl.dll", L"BeatHunt.dll"}) add(::GetModuleHandleW(n));
+    for (const wchar_t* n : {L"BetterINQ.dll", L"JureiSojutsu.dll", L"BeatHunt.dll"}) add(::GetModuleHandleW(n));
     viaPsapi = viaSnap = -1;
     typedef BOOL(WINAPI * EnumFn)(HANDLE, HMODULE*, DWORD, LPDWORD);
     static const EnumFn enumMods =

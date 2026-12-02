@@ -3,18 +3,18 @@
 #   py -3 tools/make_zip.py [输出目录]
 #
 # zip 根目录是 nativePC\，文件名就是盒子里显示的 mod 名。
-# 不带配置文件：插件第一次运行自己生成 FatalisControl.ini，这样它不归盒子管，
+# 不带配置文件：插件第一次运行自己生成 JureiSojutsu.ini，这样它不归盒子管，
 # 以后用盒子更新 / 卸载都不会冲掉玩家改过的设置。（做法和 Better-IN-Q 一样）
 import hashlib, os, sys, zipfile
 
 VER = 'v1.0.0'
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'out')
-ZIP = os.path.join(OUT_DIR, '黑龙操控 %s.zip' % VER)
-DLL = os.path.join(ROOT, 'out', 'FatalisControl.dll')
+ZIP = os.path.join(OUT_DIR, 'MHWI咒灵操术 %s.zip' % VER)
+DLL = os.path.join(ROOT, 'out', 'JureiSojutsu.dll')
 
 PLUG = 'nativePC/plugins/'
-DATA = PLUG + 'FatalisControl/'
+DATA = PLUG + 'JureiSojutsu/'
 
 
 def text_for_windows(path):
@@ -25,7 +25,7 @@ def text_for_windows(path):
 
 FILES = [
     # (zip 里的路径, 内容)
-    (PLUG + 'FatalisControl.dll', open(DLL, 'rb').read()),
+    (PLUG + 'JureiSojutsu.dll', open(DLL, 'rb').read()),
     (DATA + '说明.txt', text_for_windows(os.path.join(ROOT, 'dist', '说明.txt'))),
     (DATA + 'LICENSE.txt', text_for_windows(os.path.join(ROOT, 'LICENSE'))),
     (DATA + '第三方许可-Dear ImGui.txt', text_for_windows(os.path.join(ROOT, 'third_party', 'imgui', 'LICENSE.txt'))),
@@ -54,7 +54,7 @@ with zipfile.ZipFile(ZIP) as z:
         print('!! 混进了配置文件'); bad += 1
     if z.testzip() is not None:
         print('!! zip 自检失败'); bad += 1
-    dll = z.read(PLUG + 'FatalisControl.dll')
+    dll = z.read(PLUG + 'JureiSojutsu.dll')
     if VER[1:].encode() + b'\0' not in dll:   # 版本号字符串（kVersion）
         print('!! DLL 里找不到版本号 %s，是不是没重新编译' % VER[1:]); bad += 1
     if '测试版'.encode('utf-8') in dll:

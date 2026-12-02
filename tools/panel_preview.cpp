@@ -122,7 +122,7 @@ int wmain(int argc, wchar_t** argv)
         {0, 3, L"preview_moves_high.png", ""},
         {1, 0, L"preview_ai.png", ""},
         {2, 0, L"preview_camera.png", ""},
-        {3, 0, L"preview_settings.png", "黑龙操控：开始操控（Share 显示 / 隐藏出招表）"},
+        {3, 0, L"preview_settings.png", "咒灵操术：开始操控（Share 显示 / 隐藏出招表）"},
         {3, 0, L"preview_ime.png", ""},
     };
     bool first = true;

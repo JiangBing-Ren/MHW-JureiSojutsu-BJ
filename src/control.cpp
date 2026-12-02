@@ -593,7 +593,7 @@ bool OnThink(std::uintptr_t m)
 
     if (IsDead(name)) {   // 倒下了：任务要结束了，手柄交还猎人（剥取、结算）
         Stop();
-        Chat("黑龙操控：已停止");
+        Chat("咒灵操术：已停止");
         return false;
     }
     // 俯冲着地之后的收尾段（落地、转回地面姿态）游戏不会自己接，原本是 AI 发的：俯冲打完就接上它。

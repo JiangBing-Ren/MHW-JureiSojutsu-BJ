@@ -1,5 +1,5 @@
 // ============================================================================
-//  黑龙操控 —— 作为房主操控黑龙，镜头跟着黑龙走，朋友来打你
+//  咒灵操术 —— 作为房主操控黑龙，镜头跟着黑龙走，朋友来打你
 //
 //  挂四个点：
 //    sMhMain::move       主循环：开关操控、找黑龙、执行调试命令
@@ -7,8 +7,8 @@
 //    LaunchAction        怪物发起动作：分辨插件发起的和游戏发起的（受击等）
 //    镜头跟随点          算完跟随点之后换成黑龙的位置
 //
-//  设置：plugins\FatalisControl\FatalisControl.ini（改完保存即生效），也可以在游戏里打开设置面板（ui.cpp）改
-//  调试命令：plugins\FatalisControl\lab_cmd.txt（每 100ms 读一次，读完删除），见 Exec()
+//  设置：plugins\JureiSojutsu\JureiSojutsu.ini（改完保存即生效），也可以在游戏里打开设置面板（ui.cpp）改
+//  调试命令：plugins\JureiSojutsu\lab_cmd.txt（每 100ms 读一次，读完删除），见 Exec()
 // ============================================================================
 #include <windows.h>
 
@@ -114,19 +114,19 @@ void Toggle(bool byKeyboard = false)
 {
     if (control::Monster()) {
         control::Stop();
-        Chat("黑龙操控：已停止");
+        Chat("咒灵操术：已停止");
         return;
     }
     const std::uintptr_t m = g_fatalis.load();
-    if (!m) { Chat("黑龙操控：未找到黑龙"); return; }
+    if (!m) { Chat("咒灵操术：未找到黑龙"); return; }
     std::string err;
     if (control::Start(m, err)) {
         const auto cfg = Cfg();
         control::SetUsingKeyboard(byKeyboard);
-        Chat(std::string("黑龙操控：开始操控（") + (byKeyboard ? "Tab" : (cfg->psButtons ? "Share" : "View")) + " 显示 / 隐藏出招表）");
+        Chat(std::string("咒灵操术：开始操控（") + (byKeyboard ? "Tab" : (cfg->psButtons ? "Share" : "View")) + " 显示 / 隐藏出招表）");
         if (cfg->partyMessage && !cfg->partyText.empty()) teamchat::Queue(cfg->partyText);
     } else {
-        Chat("黑龙操控：" + err);
+        Chat("咒灵操术：" + err);
     }
 }
 
@@ -438,14 +438,14 @@ FILETIME g_cfgTime{};
 
 void ReloadConfig(bool force)
 {
-    const std::wstring path = g_dir + L"FatalisControl.ini";
+    const std::wstring path = g_dir + L"JureiSojutsu.ini";
     WIN32_FILE_ATTRIBUTE_DATA fa{};
     const bool exists = ::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa);
     if (!force && exists && ::CompareFileTime(&fa.ftLastWriteTime, &g_cfgTime) == 0) return;
     auto c = std::make_shared<Config>();
     std::string err;
     if (!LoadConfig(path, *c, err)) { Log("配置：%s", err.c_str()); return; }
-    if (!err.empty()) { Log("配置：%s", err.c_str()); Chat("黑龙操控：" + err); }
+    if (!err.empty()) { Log("配置：%s", err.c_str()); Chat("咒灵操术：" + err); }
     // 老版本的配置文件：补上新加的招式再存回去（别的设置原样保留）
     if (UpgradeConfig(*c)) Log(SaveConfig(path, *c) ? "配置：已升级，补上了新招式" : "配置：已升级，但保存失败");
     if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTime = fa.ftLastWriteTime;
@@ -480,7 +480,7 @@ void ApplyEdit()   // 拿着 g_uiMx 调：面板改的设置马上生效
 
 void SaveEdit(const Config& c)
 {
-    const std::wstring path = g_dir + L"FatalisControl.ini";
+    const std::wstring path = g_dir + L"JureiSojutsu.ini";
     if (!SaveConfig(path, c)) { Log("配置：保存失败"); return; }
     WIN32_FILE_ATTRIBUTE_DATA fa{};
     if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTime = fa.ftLastWriteTime;   // 自己写的，不用再读一遍
@@ -501,7 +501,7 @@ void SetPanel(bool open)
     cursorfilter::SetBlock(on);
     kbmfilter::SetBlock(on);
     if (!on) g_capturing = false;
-    if (open && !on) Chat("黑龙操控：设置面板打不开，详见 FatalisControl.log");
+    if (open && !on) Chat("咒灵操术：设置面板打不开，详见 JureiSojutsu.log");
     else Log(on ? "面板：打开" : "面板：关闭");
 }
 
@@ -582,11 +582,11 @@ DWORD WINAPI Worker(LPVOID)
     wchar_t path[MAX_PATH] = {};
     ::GetModuleFileNameW(g_module, path, MAX_PATH);
     std::wstring dir(path);
-    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1) + L"FatalisControl\\";
+    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1) + L"JureiSojutsu\\";
     ::CreateDirectoryW(dir.c_str(), nullptr);
     g_dir = dir;
-    LogInit(dir + L"FatalisControl.log");
-    Log("黑龙操控 %s：启动", kVersion);
+    LogInit(dir + L"JureiSojutsu.log");
+    Log("咒灵操术 %s：启动", kVersion);
     ReloadConfig(true);
 
     // Steam 壳解开代码之前，挂钩点上的字节是乱的
@@ -621,7 +621,7 @@ DWORD WINAPI Worker(LPVOID)
         HookSkip(kPlayerHit, OnPlayerHit, "猎人受击");
     else
         Log("猎人受击：字节不匹配，未挂钩（无敌不可用）");
-    Chat(ok ? std::string("黑龙操控 ") + kVersion + " 已加载" : "黑龙操控：安装失败，详见 FatalisControl.log");
+    Chat(ok ? std::string("咒灵操术 ") + kVersion + " 已加载" : "咒灵操术：安装失败，详见 JureiSojutsu.log");
 
     {
         std::lock_guard<std::mutex> lk(g_uiMx);
@@ -656,12 +656,12 @@ DWORD WINAPI Worker(LPVOID)
 
         // 设置面板：开关、录键要的按键、改了就生效，停手 0.4 秒再存盘
         if ((pad::TakePanel() || g_panelReq.exchange(false)) && !g_capturing.load()) {
-            if (!g_panelOpen.load() && (!overlayOk || overlay::Failed())) Chat("黑龙操控：设置面板打不开，详见 FatalisControl.log");
+            if (!g_panelOpen.load() && (!overlayOk || overlay::Failed())) Chat("咒灵操术：设置面板打不开，详见 JureiSojutsu.log");
             else SetPanel(!g_panelOpen.load());
         }
         if (overlay::Watchdog() && g_panelOpen.load()) {   // 开了好几秒还画不出来：先关掉，别一直挡着输入
             SetPanel(false);
-            Chat("黑龙操控：设置面板没画出来，已关闭，可以再试一次");
+            Chat("咒灵操术：设置面板没画出来，已关闭，可以再试一次");
         }
         if (g_panelOpen.load() && overlay::Failed()) SetPanel(false);
         std::unique_ptr<Config> toSave;
@@ -705,7 +705,7 @@ DWORD WINAPI Worker(LPVOID)
             const bool keyToggle = KeyEdge(*Cfg());
             if ((padToggle || keyToggle) && control::Monster()) {
                 control::Stop();
-                Chat("黑龙操控：已停止");
+                Chat("咒灵操术：已停止");
             }
         }
         // 黑龙停止更新（任务结束、过场、单人暂停）：手柄已交还游戏（见 pad 的 Filter），记一笔

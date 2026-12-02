@@ -1,6 +1,8 @@
-# 黑龙操控 FatalisControl
+# MHWI咒灵操术（MHWI Jurei Sōjutsu）
 
-《怪物猎人：世界 冰原》（PC 版 15.23.00）插件：**你来操控黑龙（米拉波雷亚斯），朋友当猎人来打你。**
+《怪物猎人：世界 冰原》（PC 版 15.23.00）插件：**你夺舍怪物，朋友当猎人来打你**，把共斗变成非对称对抗。
+
+目前能操控的怪物：米拉波雷亚斯（黑龙）。
 
 由 [Stracker's Loader](https://www.nexusmods.com/monsterhunterworld/mods/1982) 加载。镜头跟着黑龙走，招式用手柄或键鼠按键放；
 转阶段、劫火、进怒、硬直这些仍由游戏按原本的时机触发。
@@ -18,19 +20,19 @@
 ## 安装（玩家）
 
 1. 先装好 Stracker's Loader（游戏根目录要有 `dinput8.dll` 和 `loader.dll`）。
-2. 下载 Release 里的 `黑龙操控 vX.Y.Z.zip`，用狩技 MOD 盒子安装，或者直接解压到游戏根目录。
-3. 进游戏，聊天框出现「黑龙操控 x.y.z 已加载」就装好了。
+2. 下载 Release 里的 `MHWI咒灵操术 vX.Y.Z.zip`，用狩技 MOD 盒子安装，或者直接解压到游戏根目录。
+3. 进游戏，聊天框出现「咒灵操术 x.y.z 已加载」就装好了。
 
 进黑龙任务后，手柄 L3+R3 或键盘 F6 开始 / 停止操控。详细用法见 [dist/说明.txt](dist/说明.txt)。
 
-设置存在 `nativePC\plugins\FatalisControl\FatalisControl.ini`，日志在同目录的 `FatalisControl.log`。
+设置存在 `nativePC\plugins\JureiSojutsu\JureiSojutsu.ini`，日志在同目录的 `JureiSojutsu.log`。
 
 ## 构建
 
 需要 [w64devkit](https://github.com/skeeto/w64devkit)（MinGW-w64，静态链接），`build.sh` 里默认路径是 `D:\w64devkit`。
 
 ```sh
-sh build.sh all            # 编译 out/FatalisControl.dll 并跑全部测试
+sh build.sh all            # 编译 out/JureiSojutsu.dll 并跑全部测试
 sh tools/preview.sh        # 在游戏外把设置面板画成 PNG（out/preview_*.png），改界面时用
 py -3 tools/make_zip.py    # 打发布包（狩技盒子能直接装）
 ```

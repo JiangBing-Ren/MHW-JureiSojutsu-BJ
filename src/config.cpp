@@ -12,7 +12,7 @@
 namespace {
 
 const char* const kDefault =
-    "; 黑龙操控 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n"
+    "; 咒灵操术 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n"
     "\r\n"
     "[General]\r\n"
     "Version = 2           ; 设置文件的格式，别改\r\n"
@@ -477,7 +477,7 @@ std::string ConfigText(const Config& c)
 {
     const std::size_t W = 22;
     std::string o;
-    o += "; 黑龙操控 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n";
+    o += "; 咒灵操术 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n";
     o += "\r\n[General]\r\n";
     o += Line("Version = " + std::to_string(c.version), "设置文件的格式，别改", W);
     auto kvLine = [&](const char* key, const std::string& val, const char* comment) {
