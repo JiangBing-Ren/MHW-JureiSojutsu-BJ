@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <cstdio>
 #include <mutex>
@@ -1017,9 +1018,23 @@ void ReleaseForClose();
 void UnhookSwapChain();
 extern std::atomic<bool> g_cleaned;
 
+thread_local int t_presentDepth = 0;
+std::atomic<bool> g_loopLogged{false};
+
 HRESULT WINAPI HkPresent(IDXGISwapChain* sc, UINT sync, UINT flags)
 {
     const PresentFn orig = g_present;
+    // 同一个线程还没出去又进来了：Present 的钩子链绕成了圈，马上就会栈溢出。记一笔好查是谁（见 GetSwapChainVtable 上面的说明）
+    struct Depth {
+        Depth() { ++t_presentDepth; }
+        ~Depth() { --t_presentDepth; }
+    } depth;
+    if (t_presentDepth > 1) {
+        if (!g_loopLogged.exchange(true))
+            Log("overlay: Present 绕回到了自己（原 %p），多半是别的模组在我们挂着时建了交换链，Steam 覆盖层又挂了一遍；游戏会闪退",
+                reinterpret_cast<void*>(orig));
+        return orig(sc, sync, flags);
+    }
     if (!g_failed.load() && !(flags & DXGI_PRESENT_TEST)) {
         // 第一次打开面板 / 特效层才初始化（要读字体文件），从没打开过就完全不碰游戏的渲染
         if (!g_inited && (g_open.load() || g_fx.load())) {
@@ -1279,17 +1294,80 @@ void** VtableViaComposition(std::string& err, void*** vt3)
     return vt;
 }
 
+// ---- 整个进程只建一次临时交换链，虚表和别的插件（Better-IN-Q）共用 ----
+// 开着 Steam 覆盖层时，每建一个交换链，Steam 都会把虚表里 Present 当前指向的函数再挂一遍。
+// 那一刻 Present 格子里要是别的插件（或我们）的钩子，Steam 就挂到那个钩子上，之后
+// Steam → 钩子 → 原 Present（开局时 Steam 已经挂过）→ Steam → 钩子 … 绕圈，栈溢出闪退。
+// 所以谁先拿到虚表就写进环境变量，后来的直接用；建交换链这一步用一把具名锁排队。
+// 只要大家都这么做，建临时交换链时就不会有人挂着 Present。
+const wchar_t kVtEnv[] = L"MHW_DXGI_SWAPCHAIN_VTABLE";
+
+bool InModule(const void* p)
+{
+    HMODULE m = nullptr;
+    return p && ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                     static_cast<LPCWSTR>(p), &m) && m;
+}
+
+void** SharedVtable(void*** vt3)
+{
+    wchar_t buf[96];
+    const DWORD n = ::GetEnvironmentVariableW(kVtEnv, buf, 96);
+    if (!n || n >= 96) return nullptr;
+    unsigned long pid = 0;
+    unsigned long long a = 0, b = 0;
+    if (std::swscanf(buf, L"%lu:%llx,%llx", &pid, &a, &b) != 3 || pid != ::GetCurrentProcessId()) return nullptr;
+    void** vt = reinterpret_cast<void**>(a);
+    if (!InModule(vt) || !InModule(vt + 13)) return nullptr;
+    void** v3 = reinterpret_cast<void**>(b);
+    *vt3 = InModule(v3) && InModule(v3 + 39) ? v3 : nullptr;
+    return vt;
+}
+
+void PublishVtable(void** vt, void** vt3)
+{
+    wchar_t buf[96];
+    std::swprintf(buf, 96, L"%lu:%llx,%llx", ::GetCurrentProcessId(), (unsigned long long)(uintptr_t)vt,
+                  (unsigned long long)(uintptr_t)vt3);
+    ::SetEnvironmentVariableW(kVtEnv, buf);
+}
+
+struct VtLock {
+    HANDLE h = nullptr;
+    bool held = false;
+    explicit VtLock(DWORD ms)
+    {
+        wchar_t name[64];
+        std::swprintf(name, 64, L"Local\\MHW_SwapChainVtable_%lu", ::GetCurrentProcessId());
+        h = ::CreateMutexW(nullptr, FALSE, name);
+        if (!h) return;
+        const DWORD r = ::WaitForSingleObject(h, ms);
+        held = r == WAIT_OBJECT_0 || r == WAIT_ABANDONED;
+    }
+    ~VtLock()
+    {
+        if (held) ::ReleaseMutex(h);
+        if (h) ::CloseHandle(h);
+    }
+};
+
 void** GetSwapChainVtable(std::string& err, void*** vt3)
 {
     *vt3 = nullptr;
+    if (void** vt = SharedVtable(vt3)) { Log("overlay: 用别的插件拿到的交换链虚表"); return vt; }
+    VtLock lk(3000);
+    if (lk.h && !lk.held) { err = "别的插件正在建临时交换链，等了 3 秒"; return nullptr; }
+    if (void** vt = SharedVtable(vt3)) { Log("overlay: 用别的插件拿到的交换链虚表"); return vt; }
     std::string e1, e2;
     void** vt = VtableViaWindow(e1, vt3);
-    if (vt) return vt;
-    *vt3 = nullptr;
-    vt = VtableViaComposition(e2, vt3);
-    if (vt) { Log("overlay: %s；改用不带窗口的办法拿到了交换链虚表", e1.c_str()); return vt; }
-    err = e1 + "；" + e2;
-    return nullptr;
+    if (!vt) {
+        *vt3 = nullptr;
+        vt = VtableViaComposition(e2, vt3);
+        if (vt) Log("overlay: %s；改用不带窗口的办法拿到了交换链虚表", e1.c_str());
+    }
+    if (!vt) { err = e1 + "；" + e2; return nullptr; }
+    PublishVtable(vt, *vt3);
+    return vt;
 }
 
 } // namespace
