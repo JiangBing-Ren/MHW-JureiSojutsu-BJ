@@ -1,21 +1,19 @@
 # MHWI咒灵操术（MHWI Jurei Sōjutsu）
 
-《怪物猎人：世界 冰原》（PC 版 15.23.00）插件：**你夺舍怪物，朋友当猎人来打你**，把共斗变成非对称对抗。
+《怪物猎人：世界 冰原》（PC 版 15.23.00）插件：**夺舍怪物，薄纱猎人**，将pve共斗变成非对称对抗pvp。
 
 目前能操控的怪物：米拉波雷亚斯（黑龙）。
 
-由 [Stracker's Loader](https://www.nexusmods.com/monsterhunterworld/mods/1982) 加载。镜头跟着黑龙走，招式用手柄或键鼠按键放；
+由 [Stracker's Loader](https://www.nexusmods.com/monsterhunterworld/mods/1982) 加载。可以第三人称操控黑龙，并且用键鼠或手柄释放黑龙的技能；
 转阶段、劫火、进怒、硬直这些仍由游戏按原本的时机触发。
 
 ## 功能
 
 - 手柄、键鼠都能操控：走路、转身、两足 / 四足 / 飞行三种姿态的全部常用招式，加上对高台的招式
-- 招式按阶段（P1 / P2 / P3）和发没发怒自动换成对应的版本；左右、远近两种版本的招式按目标位置自动选
-- 出招表（右上角）、黑龙血条（左上角，盖住猎人血条）、小地图以黑龙为中心、听者跟着黑龙（声音可放大）
+- 招式按阶段（P1 / P2 / P3）和怒前怒后自动换成对应的版本
 - AI 放行：操控时游戏 AI 照常运行，只放行指定的动作（默认是进怒、被动下压、转阶段、劫火、硬直倒地骑乘）
 - 游戏内设置面板（手柄 Share+R3，键盘 F7）：招式键位（手柄、键鼠各一列）、AI 放行、镜头、全队消息、猎人无敌等，改了马上生效并写回配置文件
 - 开始操控时可以给全队发一条消息；操控时自己的猎人可以无敌
-- 和 Better-IN-Q、LuaEngine 共存：输入拦截按 `InputHookFor` 约定和别的插件串成一条链
 
 ## 安装（玩家）
 
@@ -60,7 +58,6 @@ py -3 tools/make_zip.py    # 打发布包（狩技盒子能直接装）
 ## 参考
 
 - 地址和结构：SharpPluginLoader 的 AddressRecords、mhw-rng-fatalis、MHWI-FatalisOverlay、LuaEngine，以及运行时内存里的核对
-- 队伍聊天的写法：eigeen/mhw-toolkit（经「怪猎自定义模组制作器」）
 - 猎人受击的位置：LuaEngine 的无敌功能
 - 界面：[Dear ImGui](https://github.com/ocornut/imgui)（MIT，`third_party/imgui`）
 
