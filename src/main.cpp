@@ -42,7 +42,7 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "1.0.0";
+const char* const kVersion = "1.0.1";
 
 HMODULE g_module = nullptr;
 std::wstring g_dir;
@@ -142,7 +142,7 @@ void Exec(const std::string& line)
     if (op == "toggle") { Toggle(); return; }
     if (op == "log") { g_logActs = a == "on"; return; }
     if (op == "dump") { g_dumpEvery = a.empty() ? 0 : std::atoi(a.c_str()); if (m) DumpMonster(m); return; }
-    if (!m) { Log("命令失败：未找到黑龙"); return; }
+    if (!m) { Log("命令：执行失败，未找到黑龙"); return; }
     if (op == "hp") {   // hp [百分比]：把黑龙当前血量设为最大血量的这个百分比（测试转阶段用）；不带参数只记录
         const std::uintptr_t hp = P(m + kHealth);
         if (!hp || !Writable(hp + 0x60, 8)) { Log("血量：读取失败"); return; }
@@ -166,7 +166,7 @@ void Exec(const std::string& line)
         Log("LaunchAction(%s)：返回 %d", a.c_str(), ok);
         return;
     }
-    Log("未知命令：%s", op.c_str());
+    Log("命令：未知命令 %s", op.c_str());
 }
 
 // 声音放大：操控时把听者的距离缩放调大（听到的声音像是近了），停止操控还原。
@@ -277,7 +277,7 @@ bool OnPlayerHit(hook::Ctx* c)
     if (!control::Monster() || c->rcx != Self() || !Cfg()->invincible) return false;
     if (g_hitLogs.load() < 20) {
         ++g_hitLogs;
-        Log("无敌：挡下一次受击");
+        Log("无敌：已拦截一次受击");
     }
     c->rax = 0;
     return true;
@@ -447,7 +447,7 @@ void ReloadConfig(bool force)
     if (!LoadConfig(path, *c, err)) { Log("配置：%s", err.c_str()); return; }
     if (!err.empty()) { Log("配置：%s", err.c_str()); Chat("咒灵操术：" + err); }
     // 老版本的配置文件：补上新加的招式再存回去（别的设置原样保留）
-    if (UpgradeConfig(*c)) Log(SaveConfig(path, *c) ? "配置：已升级，补上了新招式" : "配置：已升级，但保存失败");
+    if (UpgradeConfig(*c)) Log(SaveConfig(path, *c) ? "配置：已升级，已补充新招式" : "配置：已升级，但保存失败");
     if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTime = fa.ftLastWriteTime;
     {
         std::lock_guard<std::mutex> lk(g_cfgMx);

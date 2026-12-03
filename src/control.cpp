@@ -259,7 +259,7 @@ void Enrage(std::uintptr_t m)
     }
     using Fn = bool (*)(std::uintptr_t);
     const bool ok = reinterpret_cast<Fn>(kEnrage)(m + kRageState);
-    Log("操控：进怒%s", ok ? "成功" : "失败（当前状态不能进怒）");
+    Log("操控：进怒%s", ok ? "成功" : "失败，当前状态不允许");
 }
 
 // 同一招的两个版本：按目标（瞄准点）在左边还是右边、离得近还是远，选一个。
@@ -296,7 +296,7 @@ void StartRun(std::uintptr_t m, std::vector<int> seq, bool enrage = false)
     if (seq.empty()) return;
     const int picked = PickVariant(m, seq[0], Cfg()->nearDistance);
     if (picked != seq[0]) {
-        Log("操控：按目标位置把动作 %d 换成 %d（%s）", seq[0], picked, Name(picked).c_str());
+        Log("操控：动作 %d 按目标位置替换为 %d（%s）", seq[0], picked, Name(picked).c_str());
         seq[0] = picked;
     }
     if (NeedStance(seq[0]) != g_stance) {
@@ -507,7 +507,7 @@ bool OnLaunch(std::uintptr_t m, std::uint32_t id, bool ours, bool fromAi)
         if ((int)id != g_lastBlocked.load() && g_blockedLogs.load() < 300) {
             ++g_blockedLogs;
             g_lastBlocked = (int)id;
-            Log("操控：已拦下 AI 动作 %u（%s）", id, Name((int)id).c_str());
+            Log("操控：已拦截 AI 动作 %u（%s）", id, Name((int)id).c_str());
         }
         return true;
     }
@@ -587,7 +587,7 @@ bool OnThink(std::uintptr_t m)
         g_flyLogs < 400) {
         g_flyLogAt = now;
         ++g_flyLogs;
-        Log("飞行：动作 %d（%s），帧 %.1f/%.1f，高度 %.0f，已持续 %.1f 秒，判定打完 %d", cur, name.c_str(), frame, end,
+        Log("飞行：动作 %d（%s），帧 %.1f/%.1f，高度 %.0f，已持续 %.1f 秒，判定结束 %d", cur, name.c_str(), frame, end,
             Rd<float>(m + kPos + 4), now - g_curSince, finished);
     }
 
@@ -692,9 +692,9 @@ bool OnThink(std::uintptr_t m)
         if (b->mode >= 0) {   // 切换招式表（高台），不放招
             g_high = b->mode == kHigh;
             g_stanceShown = Table();
-            Log("操控：%s", g_high ? "切到高台招式" : "回到两足招式");
+            Log("操控：%s", g_high ? "切换为高台招式" : "切换为两足招式");
         } else if (g_run.active || !(finished || Interruptible(name))) {
-            if (!g_queued.empty() && g_queued != b->seq) Log("操控：预输入 %s 覆盖上一个", b->label.c_str());
+            if (!g_queued.empty() && g_queued != b->seq) Log("操控：预输入 %s，已覆盖上一条", b->label.c_str());
             g_queued = b->seq;
             g_queuedEnrage = b->enrage;
         } else {
@@ -746,7 +746,7 @@ bool OnThink(std::uintptr_t m)
             if (!finished) return true;
             if (std::fabs(Wrap(YawOf(m) - g_turnFrom)) < 30.0f) {   // 没往瞄准点转：先不用它
                 g_turnOffUntil = now + 2.0;
-                Log("操控：转身动作没转过去，2 秒内改为边走边转");
+                Log("操控：转身动作未完成，2 秒内改用边走边转");
             }
         }
         if (std::fabs(Wrap(wantYaw - YawOf(m))) > 100.0f && (cur != turn || finished) && now >= g_turnOffUntil) {
@@ -765,8 +765,8 @@ bool OnThink(std::uintptr_t m)
             g_aiWantsAt = 0;
             if (g_restartLogs < 60) {
                 ++g_restartLogs;
-                Log("操控：%s自己停了（%s），重新起步", g_stance == kFly ? "飞行移动" : "走路",
-                    aiNext ? "AI 想发新动作" : (atEnd ? "停在最后一帧" : "帧不动"));
+                Log("操控：%s已中止（%s），重新起步", g_stance == kFly ? "飞行移动" : "行走",
+                    aiNext ? "AI 请求新动作" : (atEnd ? "停在末帧" : "帧未推进"));
             }
             Launch(m, walk);
             return true;

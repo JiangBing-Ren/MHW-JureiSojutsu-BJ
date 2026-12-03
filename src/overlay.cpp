@@ -3,6 +3,7 @@
 #define WIDL_EXPLICIT_AGGREGATE_RETURNS
 #include "overlay.h"
 
+#include "hook.h"
 #include "log.h"
 
 #include <windows.h>
@@ -15,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <cwchar>
 #include <cstdio>
 #include <mutex>
@@ -625,7 +627,7 @@ bool PatchSlot(void** slot, void* hook, void** orig)
 void GiveUp(const char* why)
 {
     if (g_failed.exchange(true)) return;
-    Log("overlay: %s，这一局面板不可用（重开游戏恢复）", why);
+    Log("面板：%s，本次运行停用", why);
     g_open = false;
     g_fx = false;
 }
@@ -658,7 +660,7 @@ void WINAPI HkExecute(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* l
             if (d == want) {
                 ID3D12CommandQueue* expected = nullptr;
                 if (g_queue.compare_exchange_strong(expected, q)) {
-                    Log("overlay: 记下游戏的 D3D12 命令队列 %p", (void*)q);
+                    Log("面板：已获取 D3D12 命令队列 %p", (void*)q);
                     std::lock_guard<std::mutex> lk(g_hookMx);
                     Unhook(g_slotExecute);   // 队列拿到了就不用再看游戏提交命令了（提交我们自己的命令用原函数）
                 }
@@ -685,7 +687,7 @@ bool HookExecute(ID3D12Device* dev)
         ok = Hook(g_slotExecute);
     }
     tmp->Release();
-    Log("overlay: %s ExecuteCommandLists", ok ? "已挂" : "挂不上");
+    Log("面板：ExecuteCommandLists 挂钩%s", ok ? "成功" : "失败");
     return ok;
 }
 
@@ -763,7 +765,7 @@ void Render12(IDXGISwapChain* sc, ImDrawData* dd)
     }
     DXGI_SWAP_CHAIN_DESC cur{};
     if (FAILED(sc->GetDesc(&cur)) || cur.BufferDesc.Format != g_bbFormat) {   // 换了缓冲格式：管线对不上，画了会把设备弄没
-        GiveUp("游戏换了画面的缓冲格式（比如开了 HDR）");
+        GiveUp("画面缓冲格式已改变（如开启 HDR）");
         return;
     }
     if (i >= kMaxBuffers) return;
@@ -833,7 +835,7 @@ int InitRenderer(IDXGISwapChain* sc)
         const int r = InitD3D12Objects(sc, dev12);
         dev12->Release();            // 设备归游戏管，交换链活着它就活着
         if (r == 0) {                // 是 D3D12 的游戏画面，但建不起我们要的东西：别每帧重试
-            Log("overlay: D3D12 初始化失败，面板不可用；开关和切歌的快捷键照常能用");
+            Log("面板：D3D12 初始化失败，本次运行停用");
             g_failed = true;
         }
         if (r != 1) return r;
@@ -843,7 +845,7 @@ int InitRenderer(IDXGISwapChain* sc)
         g_foreign = sc;
         DXGI_SWAP_CHAIN_DESC d{};
         sc->GetDesc(&d);
-        Log("overlay: 跳过一个既不是 D3D11 也不是 D3D12 的交换链（缓冲 %ux%u）", d.BufferDesc.Width, d.BufferDesc.Height);
+        Log("面板：跳过非 D3D11/12 交换链（%ux%u）", d.BufferDesc.Width, d.BufferDesc.Height);
         return 0;
     }
     DXGI_SWAP_CHAIN_DESC d{};
@@ -888,7 +890,7 @@ int InitRenderer(IDXGISwapChain* sc)
         ok = ImGui_ImplDX12_Init(&info);
     }
     if (!ok) {
-        Log("overlay: ImGui 后端初始化失败");
+        Log("面板：ImGui 后端初始化失败");
         g_failed = true;
         return 0;
     }
@@ -900,7 +902,7 @@ int InitRenderer(IDXGISwapChain* sc)
         g_wndProc = prev;
     ::PostMessageW(g_hwnd, WM_NULL, 0, 0);   // 让 WndProc 马上跑一次，先把输入法摘掉
     g_inited = true;
-    Log("overlay: 就绪（%s，窗口 %ldx%ld，缓冲 %ux%u x%u，格式 %d）", g_api == kD3D11 ? "D3D11" : "D3D12",
+    Log("面板：初始化完成（%s，窗口 %ldx%ld，缓冲 %ux%u x%u，格式 %d）", g_api == kD3D11 ? "D3D11" : "D3D12",
         rc.right - rc.left, rc.bottom - rc.top, d.BufferDesc.Width, d.BufferDesc.Height, d.BufferCount, (int)d.BufferDesc.Format);
     return 1;
 }
@@ -1021,20 +1023,9 @@ extern std::atomic<bool> g_cleaned;
 thread_local int t_presentDepth = 0;
 std::atomic<bool> g_loopLogged{false};
 
-HRESULT WINAPI HkPresent(IDXGISwapChain* sc, UINT sync, UINT flags)
+// 游戏每帧 Present 之前：初始化、画面板和特效；都关了就收拾。挂在游戏调用处和挂虚表两种办法共用
+void BeforePresent(IDXGISwapChain* sc, UINT flags)
 {
-    const PresentFn orig = g_present;
-    // 同一个线程还没出去又进来了：Present 的钩子链绕成了圈，马上就会栈溢出。记一笔好查是谁（见 GetSwapChainVtable 上面的说明）
-    struct Depth {
-        Depth() { ++t_presentDepth; }
-        ~Depth() { --t_presentDepth; }
-    } depth;
-    if (t_presentDepth > 1) {
-        if (!g_loopLogged.exchange(true))
-            Log("overlay: Present 绕回到了自己（原 %p），多半是别的模组在我们挂着时建了交换链，Steam 覆盖层又挂了一遍；游戏会闪退",
-                reinterpret_cast<void*>(orig));
-        return orig(sc, sync, flags);
-    }
     if (!g_failed.load() && !(flags & DXGI_PRESENT_TEST)) {
         // 第一次打开面板 / 特效层才初始化（要读字体文件），从没打开过就完全不碰游戏的渲染
         if (!g_inited && (g_open.load() || g_fx.load())) {
@@ -1042,8 +1033,8 @@ HRESULT WINAPI HkPresent(IDXGISwapChain* sc, UINT sync, UINT flags)
             // D3D12 要等游戏提交一次命令才知道它的队列，多给点时间
             const unsigned long long limit = r == 2 ? 4000 : 1500;
             if (r != 1 && r != 3 && !g_failed.load() && ::GetTickCount64() - g_openAt.load() > limit) {
-                Log(r == 2 ? "overlay: 等不到游戏的 D3D12 命令队列，面板不可用；开关和切歌的快捷键照常能用"
-                           : "overlay: 没找到能画面板的交换链（D3D11 / D3D12 都不是），面板不可用；开关和切歌的快捷键照常能用");
+                Log(r == 2 ? "面板：未获取到 D3D12 命令队列，本次运行停用"
+                           : "面板：未找到可用的交换链（非 D3D11/12），本次运行停用");
                 g_failed = true;
             }
         }
@@ -1056,6 +1047,23 @@ HRESULT WINAPI HkPresent(IDXGISwapChain* sc, UINT sync, UINT flags)
         ReleaseForClose();
         UnhookSwapChain();
     }
+}
+
+// 挂虚表时的 Present（游戏调用处的字节对不上时才用）
+HRESULT WINAPI HkPresent(IDXGISwapChain* sc, UINT sync, UINT flags)
+{
+    const PresentFn orig = g_present;
+    // 同一线程重入：Present 钩子链成环，随后栈溢出（见 GetSwapChainVtable 上方说明）
+    struct Depth {
+        Depth() { ++t_presentDepth; }
+        ~Depth() { --t_presentDepth; }
+    } depth;
+    if (t_presentDepth > 1) {
+        if (!g_loopLogged.exchange(true))
+            Log("面板：Present 重入（原函数 %p），钩子已被 Steam 覆盖层重复挂钩，即将栈溢出", reinterpret_cast<void*>(orig));
+        return orig(sc, sync, flags);
+    }
+    BeforePresent(sc, flags);
     return orig(sc, sync, flags);
 }
 
@@ -1071,7 +1079,7 @@ void BeforeResize(IDXGISwapChain* sc)
 void NoteResizeFormat(IDXGISwapChain* sc, DXGI_FORMAT f)
 {
     if (sc == g_sc && g_api == kD3D12 && f != DXGI_FORMAT_UNKNOWN && f != g_bbFormat)
-        GiveUp("游戏换了画面的缓冲格式（比如开了 HDR）");
+        GiveUp("画面缓冲格式已改变（如开启 HDR）");
 }
 
 HRESULT WINAPI HkResize(IDXGISwapChain* sc, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags)
@@ -1112,8 +1120,43 @@ void UnhookSwapChain()
     g_cleaned = true;
     if (!g_slotPresent.on) return;
     const bool a = Unhook(g_slotPresent), b = Unhook(g_slotResize), c = Unhook(g_slotResize1);
-    Log(a && b && c ? "overlay: 面板和特效都关了，Present 还回去了"
-                    : "overlay: 面板和特效都关了；Present 已经被别的模组接手，我们留在它的链上照常放行");
+    Log(a && b && c ? "面板：已关闭，Present 钩子已还原" : "面板：已关闭，Present 已被其他模组接管，钩子保留");
+}
+
+// ---- Present 挂在游戏自己的调用处 ----
+// 开着 Steam 覆盖层时，进程里每建一个交换链（别的插件取虚表、游戏重建交换链），Steam 都会把虚表 Present 格子里
+// 当前的函数再 inline 挂一遍；那一刻格子里是我们的钩子，Present 就会成环、栈溢出闪退。
+// 所以不改虚表，在游戏调 Present 的两处（mov rax,[rcx] ; call [rax+40]）之前插钩子，rcx 是游戏的交换链，
+// r8 是 Present 的 flags。0x1423aa334 和 0x1423aa1e7 分别在 0x1423aa290 和 0x1423a9ce0 里，每帧只走其中一处。
+// 不挂 ResizeBuffers：D3D11 的渲染目标视图、D3D12 的后台缓冲都是每帧现拿现放，D3D12 每帧还会核对缓冲格式。
+// 两处字节都对得上才用（15.23），否则退回挂虚表。
+constexpr std::uintptr_t kPresentSites[] = {0x1423aa334, 0x1423aa1e7};
+const std::uint8_t kPresentCall[] = {0x48, 0x8B, 0x01, 0xFF, 0x50, 0x40};
+std::atomic<bool> g_siteMode{false};
+
+void OnGamePresent(hook::Ctx* c)
+{
+    if (!g_open.load() && !g_fx.load() && g_cleaned.load()) return;   // 面板和特效都关着
+    BeforePresent(reinterpret_cast<IDXGISwapChain*>(c->rcx), static_cast<UINT>(c->r8));
+}
+
+bool HookPresentSites()
+{
+    for (const std::uintptr_t a : kPresentSites) {
+        if (std::memcmp(reinterpret_cast<const void*>(a), kPresentCall, sizeof(kPresentCall)) != 0) {
+            const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(a);
+            Log("面板：Present 调用处 %llx 字节不匹配（%02x %02x %02x %02x %02x %02x），改为挂钩虚表", (unsigned long long)a,
+                p[0], p[1], p[2], p[3], p[4], p[5]);
+            return false;
+        }
+    }
+    if (!hook::InstallCtxHook(kPresentSites[0], sizeof(kPresentCall), OnGamePresent, kPresentCall, sizeof(kPresentCall))) {
+        Log("面板：Present 调用处挂钩失败，改为挂钩虚表");
+        return false;
+    }
+    if (!hook::InstallCtxHook(kPresentSites[1], sizeof(kPresentCall), OnGamePresent, kPresentCall, sizeof(kPresentCall)))
+        Log("面板：Present 调用处 %llx 挂钩失败", (unsigned long long)kPresentSites[1]);
+    return true;
 }
 
 // ---- 诊断：窗口管理器对象 ----
@@ -1152,7 +1195,7 @@ std::string DescribeUserObjects()
     const HANDLE me = ::GetCurrentProcess();
     // 0 = GDI，1 = USER，2 = GDI 峰值，4 = USER 峰值
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "窗口对象 %lu 个（最多到过 %lu），GDI %lu 个（最多到过 %lu）",
+    std::snprintf(buf, sizeof(buf), "窗口对象 %lu（峰值 %lu），GDI %lu（峰值 %lu）",
                   (unsigned long)::GetGuiResources(me, 1), (unsigned long)::GetGuiResources(me, 4),
                   (unsigned long)::GetGuiResources(me, 0), (unsigned long)::GetGuiResources(me, 2));
     std::string out = buf;
@@ -1198,7 +1241,7 @@ void** ReadVtables(IUnknown* any, void*** vt3)
 void** VtableViaWindow(std::string& err, void*** vt3)
 {
     char buf[160];
-    if (g_debugVtFail & 1) { err = "建临时窗口失败（测试）【" + DescribeUserObjects() + "】"; return nullptr; }
+    if (g_debugVtFail & 1) { err = "临时窗口创建失败（测试）【" + DescribeUserObjects() + "】"; return nullptr; }
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = ::DefWindowProcW;
     wc.hInstance = ::GetModuleHandleW(nullptr);
@@ -1208,7 +1251,7 @@ void** VtableViaWindow(std::string& err, void*** vt3)
                                 wc.hInstance, nullptr);
     if (!hw) {   // 没有窗口，交换链一定建不出来（报的是 DXGI_ERROR_INVALID_CALL，看不出原因）：在这里就记清楚
         const DWORD e = ::GetLastError();
-        std::snprintf(buf, sizeof(buf), "建临时窗口失败 err=%lu（注册窗口类 err=%lu）", (unsigned long)e, (unsigned long)clsErr);
+        std::snprintf(buf, sizeof(buf), "临时窗口创建失败 err=%lu（注册窗口类 err=%lu）", (unsigned long)e, (unsigned long)clsErr);
         err = buf;
         err += "【" + DescribeUserObjects() + "】";
         ::UnregisterClassW(wc.lpszClassName, wc.hInstance);
@@ -1236,7 +1279,7 @@ void** VtableViaWindow(std::string& err, void*** vt3)
     void** vt = nullptr;
     if (SUCCEEDED(hr) && sc) vt = ReadVtables(sc, vt3);
     if (!vt) {
-        std::snprintf(buf, sizeof(buf), "建临时交换链失败 hr=0x%08lx（软件渲染 hr=0x%08lx）", (unsigned long)hrHw, (unsigned long)hr);
+        std::snprintf(buf, sizeof(buf), "临时交换链创建失败 hr=0x%08lx（WARP hr=0x%08lx）", (unsigned long)hrHw, (unsigned long)hr);
         err = buf;
     }
     if (sc) sc->Release();
@@ -1251,23 +1294,23 @@ void** VtableViaWindow(std::string& err, void*** vt3)
 void** VtableViaComposition(std::string& err, void*** vt3)
 {
     char buf[160];
-    if (g_debugVtFail & 2) { err = "建不带窗口的交换链失败（测试）"; return nullptr; }
+    if (g_debugVtFail & 2) { err = "无窗口交换链创建失败（测试）"; return nullptr; }
     ID3D11Device* dev = nullptr;
     HRESULT hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                      D3D11_SDK_VERSION, &dev, nullptr, nullptr);
     if (FAILED(hr))
         hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                  D3D11_SDK_VERSION, &dev, nullptr, nullptr);
-    const char* step = "建设备";
+    const char* step = "创建设备";
     IDXGIDevice* xd = nullptr;
     IDXGIAdapter* ad = nullptr;
     IDXGIFactory2* f2 = nullptr;
     IDXGISwapChain1* sc1 = nullptr;
-    if (SUCCEEDED(hr)) { step = "拿工厂"; hr = dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&xd)); }
+    if (SUCCEEDED(hr)) { step = "获取工厂"; hr = dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&xd)); }
     if (SUCCEEDED(hr)) hr = xd->GetAdapter(&ad);
     if (SUCCEEDED(hr)) hr = ad->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&f2));
     if (SUCCEEDED(hr)) {
-        step = "建交换链";
+        step = "创建交换链";
         DXGI_SWAP_CHAIN_DESC1 d{};
         d.Width = 64;
         d.Height = 64;
@@ -1283,7 +1326,7 @@ void** VtableViaComposition(std::string& err, void*** vt3)
     void** vt = nullptr;
     if (SUCCEEDED(hr) && sc1) vt = ReadVtables(sc1, vt3);
     if (!vt) {
-        std::snprintf(buf, sizeof(buf), "建不带窗口的交换链失败（%s）hr=0x%08lx", step, (unsigned long)hr);
+        std::snprintf(buf, sizeof(buf), "无窗口交换链创建失败（%s）hr=0x%08lx", step, (unsigned long)hr);
         err = buf;
     }
     if (sc1) sc1->Release();
@@ -1354,16 +1397,16 @@ struct VtLock {
 void** GetSwapChainVtable(std::string& err, void*** vt3)
 {
     *vt3 = nullptr;
-    if (void** vt = SharedVtable(vt3)) { Log("overlay: 用别的插件拿到的交换链虚表"); return vt; }
+    if (void** vt = SharedVtable(vt3)) { Log("面板：使用其他插件获取的交换链虚表"); return vt; }
     VtLock lk(3000);
-    if (lk.h && !lk.held) { err = "别的插件正在建临时交换链，等了 3 秒"; return nullptr; }
-    if (void** vt = SharedVtable(vt3)) { Log("overlay: 用别的插件拿到的交换链虚表"); return vt; }
+    if (lk.h && !lk.held) { err = "其他插件正在创建临时交换链，等待超时（3 秒）"; return nullptr; }
+    if (void** vt = SharedVtable(vt3)) { Log("面板：使用其他插件获取的交换链虚表"); return vt; }
     std::string e1, e2;
     void** vt = VtableViaWindow(e1, vt3);
     if (!vt) {
         *vt3 = nullptr;
         vt = VtableViaComposition(e2, vt3);
-        if (vt) Log("overlay: %s；改用不带窗口的办法拿到了交换链虚表", e1.c_str());
+        if (vt) Log("面板：%s，已改用无窗口方式获取虚表", e1.c_str());
     }
     if (!vt) { err = e1 + "；" + e2; return nullptr; }
     PublishVtable(vt, *vt3);
@@ -1375,7 +1418,8 @@ void** GetSwapChainVtable(std::string& err, void*** vt3)
 bool Install(const Callbacks& cb, std::string&)
 {
     g_cb = cb;
-    Log("overlay: 等第一次打开面板或特效时再挂 Present（都不开就不碰游戏的画面）");
+    g_siteMode = HookPresentSites();
+    Log(g_siteMode ? "面板：Present 已挂钩（游戏调用处）" : "面板：Present 将在首次打开时挂钩（虚表）");
     return true;
 }
 
@@ -1387,6 +1431,7 @@ int g_vtFails = 0;
 // 拿不到不算整局失败：这一次打不开，下次再开时重试；连着 5 次都不行才放弃
 bool HookSwapChain()
 {
+    if (g_siteMode.load()) return true;   // 已挂在游戏调用处，不碰虚表、不建临时交换链
     std::lock_guard<std::mutex> lk(g_hookMx);
     if (!g_slotPresent.at) {
         const unsigned long long now = ::GetTickCount64();
@@ -1398,9 +1443,9 @@ bool HookSwapChain()
             g_vtRetryAt = now + 2000;
             if (++g_vtFails >= 5) {
                 g_failed = true;
-                Log("overlay: %s。试了 %d 次都不行，这一局面板不可用（重开游戏恢复）", err.c_str(), g_vtFails);
+                Log("面板：%s，累计失败 %d 次，本次运行停用", err.c_str(), g_vtFails);
             } else {
-                Log("overlay: %s。这一次面板打不开，再开时会重试（第 %d 次）", err.c_str(), g_vtFails);
+                Log("面板：%s，第 %d 次失败，下次打开时重试", err.c_str(), g_vtFails);
             }
             return false;
         }
@@ -1413,11 +1458,11 @@ bool HookSwapChain()
     const bool was = g_slotPresent.on;
     if (!Hook(g_slotPresent) || !Hook(g_slotResize)) {
         g_failed = true;
-        Log("overlay: 改交换链虚表失败，面板不可用");
+        Log("面板：交换链虚表修改失败，本次运行停用");
         return false;
     }
-    if (g_slotResize1.at && !Hook(g_slotResize1) && !was) Log("overlay: ResizeBuffers1 没挂上（不影响 D3D11）");
-    if (!was) Log("overlay: 挂上 Present（原 %p）", reinterpret_cast<void*>(g_present));
+    if (g_slotResize1.at && !Hook(g_slotResize1) && !was) Log("面板：ResizeBuffers1 挂钩失败（不影响 D3D11）");
+    if (!was) Log("面板：Present 已挂钩（虚表，原函数 %p）", reinterpret_cast<void*>(g_present));
     return true;
 }
 } // namespace
@@ -1460,7 +1505,7 @@ bool Watchdog()
     if (::GetTickCount64() - since < 8000) return false;
     // 开了 8 秒还没画出过一帧：游戏没走挂上的 Present（切到了后台、用的是 Present1、代理交换链……）。
     // 这一次先关掉（别一直挡着输入），不算彻底失败：之后还能再开
-    Log("overlay: 开了 8 秒还没轮到我们画（游戏没走挂上的 Present），先关掉；开关和切歌的快捷键照常能用");
+    Log("面板：渲染超时（8 秒），已关闭");
     g_open = false;
     g_fx = false;
     return true;
