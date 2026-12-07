@@ -499,8 +499,8 @@ void ReloadConfig(bool force)
     if (needRaj) {
         auto r = std::make_shared<Config>();
         std::string rerr;
-        // 金狮子没有内置默认表：缺文件就报错，绝不拿黑龙的键位顶替
-        if (LoadConfig(rpath, *r, rerr, false)) {
+        // 缺文件时用内置金狮子表生成 Rajang.ini（不拿黑龙键位顶替）
+        if (LoadConfig(rpath, *r, rerr, true, RajangDefaultText())) {
             r->monster = kFuriousRajang;
             if (::GetFileAttributesExW(rpath.c_str(), GetFileExInfoStandard, &rfa)) g_cfgTimeRajang = rfa.ftLastWriteTime;
             {
@@ -510,12 +510,12 @@ void ReloadConfig(bool force)
             Log("配置：金狮子已加载（两足 %zu 个、进怒 %zu 个、红手 %zu 个招式键）", r->keys[kL2].size(), r->keys[kL4].size(),
                 r->keys[kFly].size());
         } else {
-            // ReloadConfig 每 500ms 跑一次，缺文件时 needRaj 恒为真；只在首次或错误变化时报，避免刷屏
+            // ReloadConfig 每 500ms 跑一次；只在错误变化时报，避免刷屏
             static std::string lastRajErr;
             if (rerr != lastRajErr) {
                 lastRajErr = rerr;
-                Log("配置：金狮子读取失败：%s（不生成黑龙默认配置）", rerr.c_str());
-                Chat("咒灵操术：Rajang.ini 缺失或无效，金狮子操控不可用");
+                Log("配置：金狮子读取失败：%s", rerr.c_str());
+                Chat("咒灵操术：Rajang.ini 读取失败，金狮子操控不可用");
             }
         }
     }

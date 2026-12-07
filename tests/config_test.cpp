@@ -262,16 +262,28 @@ int main()
                     if (r.keys[s][i].keys == r.keys[s][j].keys && !r.keys[s][i].keys.empty()) uniq = false;
         CHECK(uniq, "金狮子三张表内每组按键只对应一招");
     }
-    // ---- 缺文件时 createDefault=false 不写黑龙默认 ----
+    // ---- 金狮子内置默认配置：缺文件时自动生成，且不是黑龙表 ----
     {
         std::string e;
         const std::wstring missing = std::wstring(tmp) + L"fc_rajang_missing.ini";
         DeleteFileW(missing.c_str());
         Config r;
         CHECK(!LoadConfig(missing, r, e, false) && e.find("不存在") != std::string::npos,
-              "金狮子配置缺失时明确报错（%s）", e.c_str());
+              "createDefault=false 时明确报错（%s）", e.c_str());
         CHECK(::GetFileAttributesW(missing.c_str()) == INVALID_FILE_ATTRIBUTES,
-              "拒绝创建文件，不用黑龙默认键位顶替");
+              "createDefault=false 不创建文件");
+        // 用内置金狮子默认生成
+        Config g;
+        CHECK(LoadConfig(missing, g, e, true, RajangDefaultText()) && e.empty(),
+              "金狮子缺文件时自动生成（%s）", e.c_str());
+        CHECK(::GetFileAttributesW(missing.c_str()) != INVALID_FILE_ATTRIBUTES,
+              "配置文件已写出");
+        CHECK(g.keys[kL2].size() == 23 && g.keys[kL4].size() == 24 && g.keys[kFly].size() == 24 &&
+              g.keys[kHigh].empty(), "生成的是金狮子三张表（23/24/24），不是黑龙表");
+        Config again;
+        CHECK(LoadConfig(missing, again, e, false) && again.keys[kL2].size() == 23,
+              "生成的文件可直接读回");
+        DeleteFileW(missing.c_str());
     }
 
     DeleteFileW(path.c_str());

@@ -29,6 +29,7 @@
 进黑龙或激昂金狮子任务后，手柄 L3+R3 或键盘 F6 开始 / 停止操控；Tab 显示 / 隐藏游戏内招式表。详细用法见 [dist/说明.txt](dist/说明.txt)。
 
 设置存在 `nativePC\plugins\JureiSojutsu\`：黑龙用 `JureiSojutsu.ini`，金狮子用 `Rajang.ini`。
+两份配置都由插件首次运行时自动生成，改完保存即生效。
 日志 `JureiSojutsu.log`、动作表 `actions_dump.txt`、金狮子招式总表 `Rajang_Actions.md` 也在同目录。
 招式名写成「中文 / English」时，按 `Lang` 只显示其中一种语言。
 

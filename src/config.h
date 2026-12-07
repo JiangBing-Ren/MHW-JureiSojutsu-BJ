@@ -65,8 +65,10 @@ struct Config {
 unsigned ParseCombo(const std::string& s);   // "LB+A" / "L1+Cross" → 位；认不出返回 0
 std::string ComboText(const std::string& spec, bool ps);   // 按键写法 → 显示用的名字（PS：L1+✕）
 std::string ComboSpec(unsigned mask, bool ps);             // 按钮位 → 写法（PS：L1+Cross，Xbox：LB+A）
-// createDefault=false：文件不存在时直接报错，不写默认（金狮子不能拿黑龙的默认键位顶替）
-bool LoadConfig(const std::wstring& path, Config& c, std::string& err, bool createDefault = true);
+// 文件不存在时：createDefault=false 直接报错；否则写 defaultText（不传 = 黑龙默认）再解析
+bool LoadConfig(const std::wstring& path, Config& c, std::string& err, bool createDefault = true,
+                const char* defaultText = nullptr);
+const char* RajangDefaultText();                                  // 金狮子内置默认配置（写出用）
 bool ParseConfig(const std::string& text, Config& c, std::string& err);
 std::string ConfigText(const Config& c);                                  // 整个配置文件的内容（UTF-8，CRLF）
 bool SaveConfig(const std::wstring& path, const Config& c);
