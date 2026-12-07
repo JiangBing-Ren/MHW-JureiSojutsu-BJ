@@ -3,11 +3,11 @@
 #   py -3 tools/make_zip.py [输出目录]
 #
 # zip 根目录是 nativePC\，文件名就是盒子里显示的 mod 名。
-# 不带配置文件：插件第一次运行自己生成 JureiSojutsu.ini，这样它不归盒子管，
-# 以后用盒子更新 / 卸载都不会冲掉玩家改过的设置。（做法和 Better-IN-Q 一样）
+# JureiSojutsu.ini 不带：插件第一次运行自己生成，不归盒子管，更新 / 卸载不冲掉玩家设置。
+# Rajang.ini 必须带：插件没有它的内置默认表（缺文件会直接报错），且招式表是双怪物版本的主体内容。
 import hashlib, os, sys, zipfile
 
-VER = 'v1.0.1'
+VER = 'v1.1.0-rajang'
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'out')
 ZIP = os.path.join(OUT_DIR, 'MHWI咒灵操术 %s.zip' % VER)
@@ -27,6 +27,8 @@ FILES = [
     # (zip 里的路径, 内容)
     (PLUG + 'JureiSojutsu.dll', open(DLL, 'rb').read()),
     (DATA + '说明.txt', text_for_windows(os.path.join(ROOT, 'dist', '说明.txt'))),
+    (DATA + 'Rajang.ini', text_for_windows(os.path.join(ROOT, 'dist', 'Rajang.ini'))),
+    (DATA + 'Rajang_Actions.md', text_for_windows(os.path.join(ROOT, 'dist', 'Rajang_Actions.md'))),
     (DATA + 'LICENSE.txt', text_for_windows(os.path.join(ROOT, 'LICENSE'))),
     (DATA + '第三方许可-Dear ImGui.txt', text_for_windows(os.path.join(ROOT, 'third_party', 'imgui', 'LICENSE.txt'))),
 ]
@@ -50,8 +52,10 @@ with zipfile.ZipFile(ZIP) as z:
             print('!! 少了 %s' % name); bad += 1
         elif hashlib.sha256(z.read(name)).digest() != hashlib.sha256(data).digest():
             print('!! 内容对不上 %s' % name); bad += 1
-    if any(n.lower().endswith('.ini') for n in names):
-        print('!! 混进了配置文件'); bad += 1
+    if DATA + 'JureiSojutsu.ini' in names:
+        print('!! 混进了黑龙配置文件（应由插件自己生成）'); bad += 1
+    if DATA + 'Rajang.ini' not in names:
+        print('!! 少了 Rajang.ini（金狮子必需）'); bad += 1
     if z.testzip() is not None:
         print('!! zip 自检失败'); bad += 1
     dll = z.read(PLUG + 'JureiSojutsu.dll')
