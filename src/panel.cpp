@@ -51,7 +51,7 @@ void DrawHpBar(const Config& c, float S)
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(ImVec2(x0 - pad, y0), ImVec2(x0 + w + pad, y0 + boxH), kCover, 8 * S);
     dl->AddRect(ImVec2(x0 - pad, y0), ImVec2(x0 + w + pad, y0 + boxH), kBorder, 8 * S, 0, 1.0f);
-    dl->AddText(g_bold, nameH, ImVec2(x0, y0 + pad * 0.5f), kGold, "\xE9\xBB\x91\xE9\xBE\x99");   // 黑龙
+    dl->AddText(g_bold, nameH, ImVec2(x0, y0 + pad * 0.5f), kGold, control::MonsterName());   // 怪物名跟着接管的怪走
     char num[48];
     std::snprintf(num, sizeof(num), "%.0f / %.0f", cur, max);
     const float numW = g_reg->CalcTextSizeA(numH, FLT_MAX, 0, num).x;
@@ -110,7 +110,6 @@ void Draw(float w, float h)
     if (cfg->hpBar) DrawHpBar(*cfg, S);
     if (!control::PanelVisible()) return;
     const int stance = control::Stance();
-    static const char* const kStanceName[4] = {"两足", "四足", "飞行", "高台"};
 
     const int phase = control::Phase();
     std::vector<const Binding*> list;
@@ -126,13 +125,21 @@ void Draw(float w, float h)
     for (const Binding* b : list) {
         const std::string k = kbm ? keys::Text(b->keys) : ComboText(b->spec, cfg->psButtons);
         if (k.empty()) continue;   // 这个设备上没设键
-        const std::string n = !b->label.empty() ? b->label : b->seq.empty() ? std::string() : std::to_string(b->seq[0]);
+        const std::string n = !b->label.empty() ? DisplayLabel(b->label, cfg->lang)
+                                               : b->seq.empty() ? std::string() : std::to_string(b->seq[0]);
         keyW = std::max(keyW, g_reg->CalcTextSizeA(body, FLT_MAX, 0, k.c_str()).x);
         nameW = std::max(nameW, g_reg->CalcTextSizeA(body, FLT_MAX, 0, n.c_str()).x);
         rows.emplace_back(k, n);
     }
-    const std::string head = std::string(kStanceName[stance]) + "  P" + std::to_string(phase) +
-                             (control::Enraged() ? "  \xE6\x80\x92" : "");   // 怒
+    // 金狮子三种状态：普通 / 进怒 / 红手；黑龙才有姿态和阶段。
+    // 类型取「实际操控的怪物」而不是配置里的，避免操控中切面板目标后标题与血条矛盾（E2）。
+    const bool raj = control::IsRajang();
+    static const char* const kRajState[4] = {"\xE6\x99\xAE\xE9\x80\x9A", "\xE8\xBF\x9B\xE6\x80\x92", "\xE7\xBA\xA2\xE6\x89\x8B", "\xE7\xBA\xA2\xE6\x89\x8B"};   // 普通 / 进怒 / 红手 / 越界兜底
+    static const char* const kStanceSafe[4] = {"\xE4\xB8\xA4\xE8\xB6\xB3", "\xE5\x9B\x9B\xE8\xB6\xB3", "\xE9\xA3\x9E\xE8\xA1\x8C", "\xE9\xAB\x98\xE5\x8F\xB0"};
+    const int si = (stance >= 0 && stance < 4) ? stance : 0;
+    const std::string head = raj ? std::string(kRajState[si])
+                                 : std::string(kStanceSafe[si]) + "  P" + std::to_string(phase) +
+                                       (control::Enraged() ? "  \xE6\x80\x92" : "");   // 怒
     const float titleW = g_bold->CalcTextSizeA(title, FLT_MAX, 0, head.c_str()).x;
     const float panelW = std::max(titleW, keyW + gap + nameW) + pad * 2;
     const float panelH = pad + title + 8 * S + rows.size() * rowH + pad * 0.6f;

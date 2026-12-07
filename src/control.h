@@ -12,7 +12,7 @@ namespace control {
 
 void SetConfig(std::shared_ptr<const Config> c);
 
-bool Start(std::uintptr_t mon, std::string& err);   // 主循环线程里调
+bool Start(std::uintptr_t mon, int monsterType, std::string& err);   // 主循环线程里调
 void Stop();
 std::uintptr_t Monster();                            // 正在操控的怪（0 = 没在操控）
 bool Live();                                         // 在操控，且黑龙 1 秒内更新过（任务结束、过场时为 false）
@@ -33,6 +33,9 @@ bool UsingKeyboard();                                // 最近用的是键鼠（
 void SetUsingKeyboard(bool kbm);                     // 用键盘开始操控的：出招表先显示键鼠的键
 bool Health(float& cur, float& max);                 // 被操控的黑龙的血量（渲染线程读）
 void SetPanelAvailable(bool ok);                     // 画不出面板时，Share 改成在聊天框列出招表
+const char* MonsterName();                           // 当前操控的怪物名（血条、招式表标题用）
+bool IsRajang();                                     // 当前接管的是否为激昂金狮子（显示层用，取实际类型）
+void DumpActions(const std::wstring& path);          // 调试：把当前怪物的动作 ID/名字写到文件
 
 // cThinkEm::update 钩子里调（AI 之前）：替玩家做这一帧的决定。返回 true = 这只怪正被操控
 bool OnThink(std::uintptr_t mon);

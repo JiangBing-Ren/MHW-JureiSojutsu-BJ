@@ -40,8 +40,8 @@ ImFont* fReg = nullptr;
 ImFont* fBold = nullptr;
 float szBody, szSmall, szPage, szBtn;
 
-enum Page { kMoves, kAi, kCamera, kSettings, kPageCount };
-Page g_page = kMoves;
+enum Page { kMonster, kMoves, kAi, kCamera, kSettings, kPageCount };
+Page g_page = kMonster;
 float g_contentH[kPageCount] = {};
 int g_focus = 2;            // 进页后把焦点放到默认项（连续两帧都设，见 Better-IN-Q 的说明）
 bool g_focusUsed = false;
@@ -107,13 +107,21 @@ void Section(const char* s)
 // ---------------------------------------------------------------------------
 //  线条图标
 // ---------------------------------------------------------------------------
-enum Icon { kIcKeys, kIcAi, kIcCam, kIcGear };
+enum Icon { kIcMonster, kIcKeys, kIcAi, kIcCam, kIcGear };
 
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col)
 {
     const float t = std::fmax(1.6f, r * 0.16f);
     auto P = [&](float x, float y) { return ImVec2(c.x + x * r, c.y + y * r); };
     switch (ic) {
+    case kIcMonster: {   // 一对角 + 头：怪物
+        const ImVec2 pts[] = {P(-0.70f, 0.55f), P(-0.52f, -0.30f), P(-0.30f, -0.86f), P(-0.10f, -0.30f),
+                              P(0.10f, -0.30f), P(0.30f, -0.86f), P(0.52f, -0.30f), P(0.70f, 0.55f)};
+        dl->AddPolyline(pts, 8, col, ImDrawFlags_Closed, t);
+        dl->AddCircle(P(-0.26f, 0.10f), r * 0.09f, col, 10, t);
+        dl->AddCircle(P(0.26f, 0.10f), r * 0.09f, col, 10, t);
+        break;
+    }
     case kIcKeys:   // 四个键帽
         for (int i = 0; i < 4; ++i) {
             const float x = (i % 2) ? 0.12f : -0.82f, y = (i / 2) ? 0.12f : -0.82f;
@@ -484,7 +492,7 @@ struct MoveGroup {
 std::string LabelOf(const Binding& b)
 {
     if (!b.label.empty()) return b.label;
-    if (b.mode >= 0) return b.mode == kHigh ? "高台招式" : "返回";
+    if (b.mode >= 0) return b.mode == kHigh ? "高台招式" : b.mode == kRage ? "进怒 / 退怒" : "返回";
     return b.seq.empty() ? std::string() : "动作 " + std::to_string(b.seq[0]);
 }
 
@@ -504,12 +512,43 @@ std::vector<MoveGroup> Groups(const Config& c, int stance)
     return out;
 }
 
+// ---------------------------------------------------------------------------
+//  怪物页（排在招式前面）：选接管哪只怪、招式表用哪种语言
+// ---------------------------------------------------------------------------
+void PageMonster(Model& m)
+{
+    Config& c = *m.cfg;
+    PageHeader("怪物");
+
+    Section("接管目标");
+    static const char* const kMons[] = {"黑龙", "激昂金狮子"};
+    int sel = (c.monster == 92) ? 1 : 0;
+    if (SegRow("mn", "怪物", &sel, 2, kMons, true)) {
+        c.monster = (sel == 1) ? 92 : 101;
+        m.reqSave = true;
+    }
+
+    Section("招式表语言");
+    static const char* const kLangs[] = {"中文", "English"};
+    if (SegRow("lg", "语言", &c.lang, 2, kLangs, false)) m.reqSave = true;
+
+    Section("说明");
+    Text(fReg, szSmall, kFaint, "保存后插件会换成对应怪物的配置文件与招式表。", true);
+}
+
 void PageMoves(Model& m)
 {
     Config& c = *m.cfg;
-    PageHeader("招式");
+    const bool raj = c.monster == 92;   // 激昂金狮子只有一张招式表
+    PageHeader(raj ? "招式（激昂金狮子）" : "招式");
     static const char* const kStances[] = {"两足", "四足", "飞行", "高台"};
-    SegRow("st", "姿态", &g_stance, kTables, kStances, true);
+    static const char* const kRajStances[] = {"普通", "进怒", "红手"};   // 金狮子三张表
+    if (raj) {
+        if (g_stance < 0 || g_stance > 2) g_stance = 0;
+        SegRow("st", "状态", &g_stance, 3, kRajStances, true);
+    } else {
+        SegRow("st", "姿态", &g_stance, kTables, kStances, true);
+    }
     ImGui::Dummy(ImVec2(0, 4 * S));
     ChipHeader("手柄", "键鼠");
     const int st = g_stance;
@@ -527,7 +566,8 @@ void PageMoves(Model& m)
                 if (LabelOf(b) == label) b.keySpec = keys::Spec(ks);
             RefreshBindings(*mm.cfg);
         };
-        ChipRow(m, "mv" + std::to_string(st) + label, label.c_str(), kCapMovePad, first.spec.empty() ? std::string() : ComboText(first.spec, c.psButtons),
+        const std::string shown = DisplayLabel(label, c.lang);   // 面板里也只显示一种语言
+        ChipRow(m, "mv" + std::to_string(st) + label, shown.c_str(), kCapMovePad, first.spec.empty() ? std::string() : ComboText(first.spec, c.psButtons),
                 kCapMoveKey, keys::Text(first.keys), applyPad, applyKey, true, false);
     }
     CaptureHint();
@@ -564,20 +604,29 @@ void AiRow(Model& m, const std::string& id, const char* label, const std::vector
 void PageAi(Model& m)
 {
     Config& c = *m.cfg;
+    const bool raj = c.monster == 92;   // 金狮子没有黑龙那套固定放行组
     PageHeader("AI 放行");
-    if (ToggleRow("##aion", "开启", &c.aiFilter)) m.reqSave = true;
+    // aiFilter=1：AI 照常运行，只拦不在放行名单里的招；=0：AI 决策整个跳过（进怒吼叫、捕食判定会失效）
+    if (ToggleRow("##aion", raj ? "AI 决策（进怒吼叫、捕食判定需要）" : "开启", &c.aiFilter)) m.reqSave = true;
     FocusDefault();
     const bool dim = !c.aiFilter;
-    Section("固定");
     std::vector<int> fixed;
-    for (const AiGroup& g : kAiFixed) {
-        std::vector<int> ids;
-        for (int i = g.lo; i <= g.hi; ++i) ids.push_back(i);
-        fixed.insert(fixed.end(), ids.begin(), ids.end());
-        AiRow(m, std::string("##ai") + g.label, g.label, ids, dim, false);
+    if (!raj) {
+        Section("固定");
+        for (const AiGroup& g : kAiFixed) {
+            std::vector<int> ids;
+            for (int i = g.lo; i <= g.hi; ++i) ids.push_back(i);
+            fixed.insert(fixed.end(), ids.begin(), ids.end());
+            AiRow(m, std::string("##ai") + g.label, g.label, ids, dim, false);
+        }
+    } else {
+        Section("金狮子：开启 = AI 照常运行，只拦它自己起的招（下面放行名单里的除外，游戏内部接的后续段不拦）；关闭 = 完全跳过 AI 决策");
     }
     static const char* const kStances[] = {"两足", "四足", "飞行", "高台"};
+    static const char* const kRajStances[] = {"普通", "进怒", "红手"};
     for (int st = 0; st < kTables; ++st) {
+        if (raj && st > 2) continue;
+        const char* secName = raj ? kRajStances[st] : kStances[st];
         bool header = false;
         for (const MoveGroup& g : Groups(c, st)) {
             std::vector<int> ids;
@@ -587,7 +636,7 @@ void PageAi(Model& m)
             // 已经算在上面固定那几组里的（怒吼）不再列
             if (std::all_of(ids.begin(), ids.end(), [&](int id) { return std::find(fixed.begin(), fixed.end(), id) != fixed.end(); }))
                 continue;
-            if (!header) { Section(kStances[st]); header = true; }
+            if (!header) { Section(secName); header = true; }
             AiRow(m, "##ai" + std::to_string(st) + g.label, g.label.c_str(), ids, dim, false);
         }
     }
@@ -720,7 +769,7 @@ void PageSettings(Model& m)
     if (ToggleRow("##inv", "操控时无敌", &c.invincible)) m.reqSave = true;
 
     Section("显示");
-    if (ToggleRow("##hp", "黑龙血条", &c.hpBar)) m.reqSave = true;
+    if (ToggleRow("##hp", "怪物血条", &c.hpBar)) m.reqSave = true;
     if (c.hpBar) {
         bool ch = false;
         ch |= SliderRow("##hx", "血条左右", &c.hpBarX, 0, 1600);
@@ -768,23 +817,25 @@ void PageSettings(Model& m)
 bool Sidebar(float x, float y, float w, float h)
 {
     struct It { Page p; Icon ic; const char* label; };
-    static const It items[] = {{kMoves, kIcKeys, "招式"}, {kAi, kIcAi, "AI"}, {kCamera, kIcCam, "镜头"}, {kSettings, kIcGear, "设置"}};
+    static const It items[] = {{kMonster, kIcMonster, "怪物"}, {kMoves, kIcKeys, "招式"}, {kAi, kIcAi, "AI"},
+                               {kCamera, kIcCam, "镜头"}, {kSettings, kIcGear, "设置"}};
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetWindowPos();
     dl->AddLine(ImVec2(o.x + x + w, o.y + y + 14 * S), ImVec2(o.x + x + w, o.y + y + h - 14 * S), IM_COL32(201, 164, 92, 40), 1.0f);
-    ImGuiID ids[4] = {};
+    ImGuiID ids[5] = {};
     int focused = -1, pressed = -1, curIdx = 0;
-    for (int k = 0; k < 4; ++k) {
-        ImGui::PushID(items[k].label);
+    for (int k = 0; k < 5; ++k) {
+        const It& it = items[k];
+        ImGui::PushID(it.label);
         ids[k] = ImGui::GetID("##side");
         ImGui::PopID();
-        if (items[k].p == g_page) curIdx = k;
+        if (it.p == g_page) curIdx = k;
     }
     g_sideCurId = ids[curIdx];
-    const bool inSide = std::find(ids, ids + 4, GImGui->NavId) != ids + 4;
+    const bool inSide = std::find(ids, ids + 5, GImGui->NavId) != ids + 5;
     if (!inSide) ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     float iy = y + 18 * S;
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < 5; ++k) {
         const It& it = items[k];
         const float bw = 60 * S, bh = 62 * S;
         ImGui::SetCursorPos(ImVec2(x + (w - bw) * 0.5f, iy));
@@ -979,6 +1030,7 @@ void Draw(Model& m, float screenW, float screenH)
     g_focusUsed = false;
     const Page drawn = g_page;
     switch (g_page) {
+    case kMonster: PageMonster(m); break;
     case kMoves: PageMoves(m); break;
     case kAi: PageAi(m); break;
     case kCamera: PageCamera(m); break;

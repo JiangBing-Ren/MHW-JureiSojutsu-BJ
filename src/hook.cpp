@@ -46,7 +46,11 @@ std::uintptr_t RelayLocked(std::uintptr_t to)
 {
     for (; g_caveLo && g_caveNext >= g_caveLo; g_caveNext -= 16) {
         const std::uintptr_t a = g_caveNext;
-        if (!AllZero(a, 16)) continue;   // 被别人用了：跳过
+        // 别的插件可能把 14/20 字节的桩放在非 16 字节对齐的位置：它的尾部会落进
+        // 我们这一格的前两字节。只查本格会误判为空，写下去就把它跳板的目标指针
+        // 高位踩坏（Access Loadouts Anywhere 就是这么撞的）。
+        // 跳板从高往低分配，低地址那格还没写，所以保护带里不会有我们自己的桩。
+        if (!AllZero(a - 2, 18)) continue;   // 被别人用了：跳过（含前 2 字节保护带）
         std::uint8_t r[16] = {0xFF, 0x25, 0, 0, 0, 0};   // jmp [rip+0]
         std::memcpy(r + 6, &to, 8);
         r[14] = r[15] = 0xCC;

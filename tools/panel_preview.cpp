@@ -116,14 +116,16 @@ int wmain(int argc, wchar_t** argv)
     m.version = "0.2 测试版";
 
     struct Shot { int page, stance; const wchar_t* name; const char* status; };
+    // Page 枚举：0 怪物 / 1 招式 / 2 AI / 3 镜头 / 4 设置
     const Shot shots[] = {
-        {0, 0, L"preview_moves_l2.png", ""},
-        {0, 2, L"preview_moves_fly.png", ""},
-        {0, 3, L"preview_moves_high.png", ""},
-        {1, 0, L"preview_ai.png", ""},
-        {2, 0, L"preview_camera.png", ""},
-        {3, 0, L"preview_settings.png", "咒灵操术：开始操控（Share 显示 / 隐藏出招表）"},
-        {3, 0, L"preview_ime.png", ""},
+        {0, 0, L"preview_monster.png", ""},
+        {1, 0, L"preview_moves_l2.png", ""},
+        {1, 2, L"preview_moves_fly.png", ""},
+        {1, 3, L"preview_moves_high.png", ""},
+        {2, 0, L"preview_ai.png", ""},
+        {3, 0, L"preview_camera.png", ""},
+        {4, 0, L"preview_settings.png", "咒灵操术：开始操控（Tab 显示 / 隐藏出招表）"},
+        {4, 0, L"preview_ime.png", ""},
     };
     bool first = true;
     for (const Shot& s : shots) {

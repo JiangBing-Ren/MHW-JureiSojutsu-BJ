@@ -7,6 +7,7 @@
 // 高台不是姿态，是两足时可以切过去的另一张招式表（对站在高台、击龙枪墙上的猎人用）
 enum Stance { kL2 = 0, kL4 = 1, kFly = 2, kHigh = 3 };
 constexpr int kTables = 4;
+constexpr int kRage = 4;           // 不是招式表：按下后切换进怒 / 退怒
 constexpr int kConfigVersion = 2;   // 配置文件格式：低于它的读进来时补上新招式（UpgradeConfig）
 
 struct Binding {
@@ -24,12 +25,14 @@ struct Binding {
 };
 
 struct Config {
+    int monster = 101;              // 控制哪只怪：101 = 黑龙，92 = 激昂金狮子
+    int lang = 0;                   // 招式表语言：0 = 中文，1 = English
     int version = kConfigVersion;   // 配置文件格式（文件里没写 = 1）
     bool psButtons = false;      // 出招表用 PS 键名（✕ ○ □ △ L1 R2……），否则用 Xbox 键名
     unsigned toggle = 0;         // 手柄：开关操控的组合（默认 L3+R3）
     int toggleKey = 0;           // 键盘：开关操控的键（默认 F6）
     unsigned panel = 0;          // 手柄：打开设置面板的组合（默认 Share+R3）
-    int panelKey = 0;            // 键盘：打开设置面板的键（默认 F7）
+    int panelKey = 0;            // 键盘：打开设置面板的键（默认 F9，避开 ALA 的 F7/F8）
     // 镜头：绕黑龙身体（近似一个椭圆）转，镜头在椭圆外面 camMargin 处
     float camHeight = 900;       // 转动中心离地多高
     float camForward = 0;        // 转动中心往黑龙前方挪多少（负数往后）
@@ -62,11 +65,14 @@ struct Config {
 unsigned ParseCombo(const std::string& s);   // "LB+A" / "L1+Cross" → 位；认不出返回 0
 std::string ComboText(const std::string& spec, bool ps);   // 按键写法 → 显示用的名字（PS：L1+✕）
 std::string ComboSpec(unsigned mask, bool ps);             // 按钮位 → 写法（PS：L1+Cross，Xbox：LB+A）
-bool LoadConfig(const std::wstring& path, Config& c, std::string& err);   // 文件不存在时写一份默认的
+// createDefault=false：文件不存在时直接报错，不写默认（金狮子不能拿黑龙的默认键位顶替）
+bool LoadConfig(const std::wstring& path, Config& c, std::string& err, bool createDefault = true);
 bool ParseConfig(const std::string& text, Config& c, std::string& err);
 std::string ConfigText(const Config& c);                                  // 整个配置文件的内容（UTF-8，CRLF）
 bool SaveConfig(const std::wstring& path, const Config& c);
 const Config& DefaultConfig();
+// 招式名在配置里写成「中文 / English」：按语言只显示其中一半
+std::string DisplayLabel(const std::string& label, int lang);
 
 // 面板改完写法（spec / keySpec）之后调：重新算按钮位、键码，按组合大小排好
 void RefreshBindings(Config& c);

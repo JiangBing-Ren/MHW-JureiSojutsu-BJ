@@ -1,11 +1,11 @@
 // ============================================================================
-//  咒灵操术 —— 作为房主操控黑龙，镜头跟着黑龙走，朋友来打你
+//  咒灵操术 —— 作为房主操控目标怪物（黑龙 / 激昂金狮子），镜头跟着怪物走，朋友来打你
 //
 //  挂四个点：
-//    sMhMain::move       主循环：开关操控、找黑龙、执行调试命令
+//    sMhMain::move       主循环：开关操控、找目标怪物、执行调试命令
 //    cThinkEm::update    怪物 AI：操控中跳过，换成 control::OnThink
 //    LaunchAction        怪物发起动作：分辨插件发起的和游戏发起的（受击等）
-//    镜头跟随点          算完跟随点之后换成黑龙的位置
+//    镜头跟随点          算完跟随点之后换成目标怪物的位置
 //
 //  设置：plugins\JureiSojutsu\JureiSojutsu.ini（改完保存即生效），也可以在游戏里打开设置面板（ui.cpp）改
 //  调试命令：plugins\JureiSojutsu\lab_cmd.txt（每 100ms 读一次，读完删除），见 Exec()
@@ -42,9 +42,10 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "1.0.1";
+const char* const kVersion = "1.1.0-rajang";
 
 HMODULE g_module = nullptr;
+HANDLE g_workerThread = nullptr;    // DLL 卸载时等它退出，避免它还在写日志 / 配置文件
 std::wstring g_dir;
 volatile LONG g_stop = 0;
 
@@ -54,10 +55,13 @@ std::deque<std::string> g_cmds;
 std::atomic<std::uintptr_t> g_fatalis{0};
 std::atomic<bool> g_logActs{false};
 std::atomic<int> g_dumpEvery{0};
-std::shared_ptr<const Config> g_cfg = std::make_shared<Config>();
+std::shared_ptr<const Config> g_cfg = std::make_shared<Config>();        // 黑龙配置
+std::shared_ptr<const Config> g_cfgRajang = std::make_shared<Config>();  // 激昂金狮子配置（Rajang.ini）
+int g_foundType = kFatalis;                    // FindTarget 最近一次找到的怪物类型（游戏线程）
+std::atomic<int> g_activeType{kFatalis};       // 当前操控的怪物类型（面板存盘用；跨线程读写）
 std::mutex g_cfgMx;
 std::uint64_t g_frame = 0;
-int g_missing = 0;                   // 黑龙连续几次不在怪物表里
+int g_missing = 0;                   // 目标怪物连续几次不在怪物表里
 std::atomic<bool> g_prevKey{false};
 std::atomic<bool> g_menu{false};     // 有菜单开着（带 0.25 秒的关闭延迟）
 ULONGLONG g_menuClosedAt = 0;
@@ -72,22 +76,34 @@ std::mutex g_uiMx;
 Config g_edit;                         // 面板正在改的那份设置
 ui::Model g_model;
 
-std::shared_ptr<const Config> Cfg()
+// 按指定怪物类型取配置（带锁）。接管时必须用「任务里找到的类型」，不能用面板上次的 g_activeType
+std::shared_ptr<const Config> CfgFor(int type)
 {
     std::lock_guard<std::mutex> lk(g_cfgMx);
-    return g_cfg;
+    return type == kFuriousRajang ? g_cfgRajang : g_cfg;
+}
+std::shared_ptr<const Config> Cfg() { return CfgFor(g_activeType.load()); }
+
+int MonsterTypeAt(std::uintptr_t m)
+{
+    return m && Readable(m + kMonType, 4) ? (int)Rd<std::uint32_t>(m + kMonType) : 0;
+}
+const char* MonsterLabel(int type) { return type == kFuriousRajang ? "激昂金狮子" : "黑龙"; }
+
+bool IsTarget(std::uintptr_t m)
+{
+    const int t = MonsterTypeAt(m);
+    return t == kFatalis || t == kFuriousRajang;
 }
 
-bool IsFatalis(std::uintptr_t m) { return m && Readable(m + kMonType, 4) && Rd<std::uint32_t>(m + kMonType) == kFatalis; }
-
-std::uintptr_t FindFatalis()
+std::uintptr_t FindTarget()
 {
     const std::uintptr_t arr = P(P(pMonsterArray) + 0x38);
     if (!arr) return 0;
     for (int i = 0; i < 128; ++i) {
         const std::uintptr_t c = P(arr + i * 8);
         const std::uintptr_t m = c ? P(c + 0x138) : 0;
-        if (IsFatalis(m)) return m;
+        if (IsTarget(m)) { g_foundType = MonsterTypeAt(m); return m; }
     }
     return 0;
 }
@@ -118,12 +134,16 @@ void Toggle(bool byKeyboard = false)
         return;
     }
     const std::uintptr_t m = g_fatalis.load();
-    if (!m) { Chat("咒灵操术：未找到黑龙"); return; }
+    if (!m) { Chat("咒灵操术：未找到目标怪物"); return; }
+    const int type = g_foundType;
+    const auto cfg = CfgFor(type);   // 必须是任务里这只怪的配置，不能是面板上次选的那只
+    control::SetConfig(cfg);
     std::string err;
-    if (control::Start(m, err)) {
-        const auto cfg = Cfg();
+    if (control::Start(m, type, err)) {
+        g_activeType = type;
         control::SetUsingKeyboard(byKeyboard);
-        Chat(std::string("咒灵操术：开始操控（") + (byKeyboard ? "Tab" : (cfg->psButtons ? "Share" : "View")) + " 显示 / 隐藏出招表）");
+        Chat(std::string("咒灵操术：开始操控") + MonsterLabel(type) + "（" +
+             (byKeyboard ? "Tab" : (cfg->psButtons ? "Share" : "View")) + " 显示 / 隐藏出招表）");
         if (cfg->partyMessage && !cfg->partyText.empty()) teamchat::Queue(cfg->partyText);
     } else {
         Chat("咒灵操术：" + err);
@@ -141,9 +161,10 @@ void Exec(const std::string& line)
     const std::uintptr_t m = g_fatalis.load();
     if (op == "toggle") { Toggle(); return; }
     if (op == "log") { g_logActs = a == "on"; return; }
+    if (op == "dumpacts") { control::DumpActions(g_dir + L"actions_dump.txt"); Log("动作表已导出：actions_dump.txt"); return; }
     if (op == "dump") { g_dumpEvery = a.empty() ? 0 : std::atoi(a.c_str()); if (m) DumpMonster(m); return; }
-    if (!m) { Log("命令：执行失败，未找到黑龙"); return; }
-    if (op == "hp") {   // hp [百分比]：把黑龙当前血量设为最大血量的这个百分比（测试转阶段用）；不带参数只记录
+    if (!m) { Log("命令：执行失败，未找到目标怪物"); return; }
+    if (op == "hp") {   // hp [百分比]：把目标怪物当前血量设为最大血量的这个百分比（测试转阶段用）；不带参数只记录
         const std::uintptr_t hp = P(m + kHealth);
         if (!hp || !Writable(hp + 0x60, 8)) { Log("血量：读取失败"); return; }
         const float max = Rd<float>(hp + 0x60), cur = Rd<float>(hp + 0x64);
@@ -193,22 +214,22 @@ void OnMainUpdate(hook::Ctx*)
     ++g_frame;
     g_mainBeat = ::GetTickCount64();
     if (g_frame % 30 == 0) {
-        // 每次都查怪物表：内存里残留的旧黑龙也算离开，新的一只从 P1 开始
+        // 每次都查怪物表：内存里残留的旧怪物也算离开，新的一只从 P1 开始
         const std::uintptr_t m = g_fatalis.load();
-        const std::uintptr_t f = FindFatalis();
+        const std::uintptr_t f = FindTarget();
         if (f && f != m) {
             g_fatalis = f;
             g_missing = 0;
             control::ResetPhase();
-            Log("黑龙：已找到 %p", (void*)f);
+            Log("%s：已找到 %p（类型 %d）", MonsterLabel(g_foundType), (void*)f, g_foundType);
         } else if (f) {
             g_missing = 0;
         } else if (m && ++g_missing >= 3) {   // 连续 3 次（约 1.5 秒）不在表里
             g_fatalis = 0;
             g_missing = 0;
-            Log("黑龙：已离开");
+            Log("%s：已离开", MonsterLabel(g_foundType));
         }
-        // 黑龙没了（任务结束、换场景）：停止操控
+        // 目标怪物没了（任务结束、换场景）：停止操控
         const std::uintptr_t c = control::Monster();
         if (c && (c != g_fatalis.load() || !InScene())) { control::Stop(); Log("操控：目标已失效，已停止"); }
     }
@@ -259,10 +280,18 @@ bool OnLaunchAction(hook::Ctx* c)
     const std::uintptr_t m = c->rcx;
     if (!m || m != g_fatalis.load()) return false;
     const std::uint32_t id = (std::uint32_t)c->rdx;
-    // 进函数时栈顶是返回地址，钩子把寄存器压在它下面：紧挨着 Ctx 之后
+    // 进函数时栈顶是返回地址，钩子把寄存器压在它下面：紧挨着 Ctx 之后。
+    // 这个布局依赖钩子的压栈顺序；读到的值必须是游戏 .text 里的地址才算可信。
     const std::uintptr_t ret = *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<const char*>(c) + sizeof(hook::Ctx));
+    std::uintptr_t tb = 0;
+    std::size_t tl = 0;
+    const bool retValid = hook::TextRange(EXE, tb, tl) && ret >= tb && ret < tb + tl;
+    if (!retValid) {
+        static int bad = 0;
+        if (bad++ < 5) Log("LaunchAction：返回地址 %p 不在 .text 内，按非 AI 处理", (void*)ret);
+    }
     if (g_logActs.load()) Log("LaunchAction：%u%s，返回地址 %p", id, control::t_ourCall ? "（插件）" : "", (void*)ret);
-    if (control::OnLaunch(m, id, control::t_ourCall, ret == kAiLaunchReturn)) {
+    if (control::OnLaunch(m, id, control::t_ourCall, retValid && ret == kAiLaunchReturn)) {
         c->rax = 0;   // 拦下：当作没发起成功
         return true;
     }
@@ -327,10 +356,10 @@ void OnListener(hook::Ctx* c)
     v[3 * pos + 2] = ear[2];
     std::memcpy(t_listener, v, sizeof(v));
     c->rcx = reinterpret_cast<std::uint64_t>(t_listener);
-    if (!g_listenerSwapped.exchange(true)) Log("声音：听者位置已改为黑龙头部附近（第 %d 组）", pos);
+    if (!g_listenerSwapped.exchange(true)) Log("声音：听者位置已改为怪物头部附近（第 %d 组）", pos);
 }
 
-// 小地图以黑龙为中心：雷达每次都现读主玩家的 mWorldPos（+0x240），没有单独存中心。
+// 小地图以目标怪物为中心：雷达每次都现读主玩家的 mWorldPos（+0x240），没有单独存中心。
 // 在它读的地方把「玩家」换成一个假对象，假对象 +0x240 放黑龙的位置。只改寄存器，猎人和怪物本身的数据不动
 std::atomic<bool> g_radarOn{false};   // 后台线程每 100ms 更新：操控中且开关打开
 alignas(16) std::uint8_t g_radarFake[0x260];
@@ -434,44 +463,113 @@ void ReadCommands()
     }
 }
 
-FILETIME g_cfgTime{};
+// 两份配置各自记时间戳：只改 Rajang.ini 也要能热加载，不能被主 ini 的 mtime 挡住
+FILETIME g_cfgTimeFatalis{}, g_cfgTimeRajang{};
 
 void ReloadConfig(bool force)
 {
     const std::wstring path = g_dir + L"JureiSojutsu.ini";
-    WIN32_FILE_ATTRIBUTE_DATA fa{};
-    const bool exists = ::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa);
-    if (!force && exists && ::CompareFileTime(&fa.ftLastWriteTime, &g_cfgTime) == 0) return;
-    auto c = std::make_shared<Config>();
-    std::string err;
-    if (!LoadConfig(path, *c, err)) { Log("配置：%s", err.c_str()); return; }
-    if (!err.empty()) { Log("配置：%s", err.c_str()); Chat("咒灵操术：" + err); }
-    // 老版本的配置文件：补上新加的招式再存回去（别的设置原样保留）
-    if (UpgradeConfig(*c)) Log(SaveConfig(path, *c) ? "配置：已升级，已补充新招式" : "配置：已升级，但保存失败");
-    if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTime = fa.ftLastWriteTime;
+    const std::wstring rpath = g_dir + L"Rajang.ini";
+    WIN32_FILE_ATTRIBUTE_DATA fa{}, rfa{};
+    const bool mainExists = ::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) != FALSE;
+    const bool rajExists = ::GetFileAttributesExW(rpath.c_str(), GetFileExInfoStandard, &rfa) != FALSE;
+    const bool needMain = force || !mainExists || ::CompareFileTime(&fa.ftLastWriteTime, &g_cfgTimeFatalis) != 0;
+    const bool needRaj = force || !rajExists || ::CompareFileTime(&rfa.ftLastWriteTime, &g_cfgTimeRajang) != 0;
+    if (!needMain && !needRaj) return;
+
+    if (needMain) {
+        auto c = std::make_shared<Config>();
+        std::string err;
+        if (!LoadConfig(path, *c, err)) {
+            Log("配置：%s", err.c_str());
+        } else {
+            if (!err.empty()) { Log("配置：%s", err.c_str()); Chat("咒灵操术：" + err); }
+            // 老版本的配置文件：补上新加的招式再存回去（别的设置原样保留）
+            if (UpgradeConfig(*c)) Log(SaveConfig(path, *c) ? "配置：已升级，已补充新招式" : "配置：已升级，但保存失败");
+            if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTimeFatalis = fa.ftLastWriteTime;
+            {
+                std::lock_guard<std::mutex> lk(g_cfgMx);
+                g_cfg = c;
+            }
+            Log("配置：已加载（两足 %zu 个、四足 %zu 个、飞行 %zu 个、高台 %zu 个招式键）", c->keys[kL2].size(), c->keys[kL4].size(),
+                c->keys[kFly].size(), c->keys[kHigh].size());
+        }
+    }
+
+    if (needRaj) {
+        auto r = std::make_shared<Config>();
+        std::string rerr;
+        // 金狮子没有内置默认表：缺文件就报错，绝不拿黑龙的键位顶替
+        if (LoadConfig(rpath, *r, rerr, false)) {
+            r->monster = kFuriousRajang;
+            if (::GetFileAttributesExW(rpath.c_str(), GetFileExInfoStandard, &rfa)) g_cfgTimeRajang = rfa.ftLastWriteTime;
+            {
+                std::lock_guard<std::mutex> lk(g_cfgMx);
+                g_cfgRajang = r;
+            }
+            Log("配置：金狮子已加载（两足 %zu 个、进怒 %zu 个、红手 %zu 个招式键）", r->keys[kL2].size(), r->keys[kL4].size(),
+                r->keys[kFly].size());
+        } else {
+            // ReloadConfig 每 500ms 跑一次，缺文件时 needRaj 恒为真；只在首次或错误变化时报，避免刷屏
+            static std::string lastRajErr;
+            if (rerr != lastRajErr) {
+                lastRajErr = rerr;
+                Log("配置：金狮子读取失败：%s（不生成黑龙默认配置）", rerr.c_str());
+                Chat("咒灵操术：Rajang.ini 缺失或无效，金狮子操控不可用");
+            }
+        }
+    }
+
+    // 当前生效的一份：带锁取快照，避免和 ApplyEdit / SaveEdit 抢配置对象
+    std::shared_ptr<const Config> active;
     {
         std::lock_guard<std::mutex> lk(g_cfgMx);
-        g_cfg = c;
+        active = (g_activeType.load() == kFuriousRajang) ? g_cfgRajang : g_cfg;
     }
-    control::SetConfig(c);
-    pad::SetToggleCombo(c->toggle);
-    pad::SetPanelCombo(c->panel);
+    // 操控中不能换控制侧配置：面板目标怪物可能和实际接管的不一致，换掉会让招式表与按键错乱（D2）。
+    // 只在没接管时才同步，下次 Toggle() 会用「任务里找到的类型」重新取配置。
+    if (!control::Monster()) control::SetConfig(active);
+    pad::SetToggleCombo(active->toggle);
+    pad::SetPanelCombo(active->panel);
     // 面板开着时有人直接改了配置文件：面板里那份也换成新的（正在录键时不动，录完下次保存会覆盖）
     if (g_panelOpen.load() && !g_capturing.load()) {
         std::lock_guard<std::mutex> lk(g_uiMx);
-        g_edit = *c;
+        g_edit = *active;
     }
-    Log("配置：已加载（两足 %zu 个、四足 %zu 个、飞行 %zu 个、高台 %zu 个招式键）", c->keys[kL2].size(), c->keys[kL4].size(),
-        c->keys[kFly].size(), c->keys[kHigh].size());
 }
 
 // ---- 设置面板 ----
 void ApplyEdit()   // 拿着 g_uiMx 调：面板改的设置马上生效
 {
+    if (g_edit.monster != g_activeType.load()) {   // 面板里换了目标怪物：换成那只怪的配置文件
+        const int want = g_edit.monster;
+        const std::wstring path = g_dir + (want == kFuriousRajang ? L"Rajang.ini" : L"JureiSojutsu.ini");
+        auto nc = std::make_shared<Config>();
+        std::string err;
+        if (LoadConfig(path, *nc, err)) {
+            nc->monster = want;
+            {
+                std::lock_guard<std::mutex> lk(g_cfgMx);
+                if (want == kFuriousRajang) g_cfgRajang = nc;
+                else g_cfg = nc;
+            }
+            g_activeType = want;   // 加载成功后才提交，失败时保持原来的类型和配置
+            g_edit = *nc;          // 面板换成新怪物的配置
+            // 操控中只换面板目标，不动控制侧配置（D2）：正在打的这只怪不能换成别的配置
+            if (!control::Monster()) control::SetConfig(nc);
+            pad::SetToggleCombo(nc->toggle);
+            pad::SetPanelCombo(nc->panel);
+            Log("配置：已切换到 %s", MonsterLabel(want));
+            return;                // 内容来自对应文件，不用再写盘
+        }
+        Log("配置：切换失败（%s），保持当前怪物", err.c_str());
+        g_edit.monster = g_activeType.load();   // 面板恢复到实际生效的那只，避免下次又触发切换
+    }
     auto c = std::make_shared<Config>(g_edit);
     {
         std::lock_guard<std::mutex> lk(g_cfgMx);
-        g_cfg = c;
+        if (g_activeType.load() == kFuriousRajang) g_cfgRajang = c;
+        else g_cfg = c;
     }
     control::SetConfig(c);
     pad::SetToggleCombo(c->toggle);
@@ -480,10 +578,15 @@ void ApplyEdit()   // 拿着 g_uiMx 调：面板改的设置马上生效
 
 void SaveEdit(const Config& c)
 {
-    const std::wstring path = g_dir + L"JureiSojutsu.ini";
+    const bool raj = g_activeType.load() == kFuriousRajang;
+    const std::wstring path = g_dir + (raj ? L"Rajang.ini" : L"JureiSojutsu.ini");
     if (!SaveConfig(path, c)) { Log("配置：保存失败"); return; }
     WIN32_FILE_ATTRIBUTE_DATA fa{};
-    if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) g_cfgTime = fa.ftLastWriteTime;   // 自己写的，不用再读一遍
+    // 记到对应文件的时间戳上，别让两份配置互相干扰
+    if (::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) {
+        if (raj) g_cfgTimeRajang = fa.ftLastWriteTime;
+        else g_cfgTimeFatalis = fa.ftLastWriteTime;
+    }
     Log("配置：已保存");
 }
 
@@ -708,14 +811,14 @@ DWORD WINAPI Worker(LPVOID)
                 Chat("咒灵操术：已停止");
             }
         }
-        // 黑龙停止更新（任务结束、过场、单人暂停）：手柄已交还游戏（见 pad 的 Filter），记一笔
+        // 目标怪物停止更新（任务结束、过场、单人暂停）：手柄已交还游戏（见 pad 的 Filter），记一笔
         const bool ctl = control::Monster() != 0;
         const bool idle = ctl && !control::Live();
         if (idle != monIdle) {
             monIdle = idle;
-            if (ctl) Log(idle ? "操控：黑龙停止更新，手柄交还游戏" : "操控：黑龙恢复更新");
+            if (ctl) Log(idle ? "操控：目标停止更新，手柄交还游戏" : "操控：目标恢复更新");
         }
-        // 黑龙血条和出招表：操控中、没有菜单开着时画（不拦输入；出招表可用 Share / Tab 隐藏）。
+        // 怪物血条和出招表：操控中、没有菜单开着时画（不拦输入；出招表可用 Share / Tab 隐藏）。
         // 两样都关着也开着特效层：游戏窗口的消息过滤（挡猎人的键鼠）要靠它换上的窗口过程
         const auto pc = Cfg();
         const bool live = control::Live();
@@ -742,9 +845,17 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
         g_module = module;
         ::DisableThreadLibraryCalls(module);
         HANDLE t = ::CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-        if (t) ::CloseHandle(t);
+        if (t) g_workerThread = t;
     } else if (reason == DLL_PROCESS_DETACH) {
         ::InterlockedExchange(&g_stop, 1);
+        if (g_workerThread) {
+            // 进程正常卸载时 Worker 会看到 g_stop 退出；最多等 2 秒，避免卡住卸载。
+            // Worker 可能正拿着 g_uiMx 等渲染线程，超时只记一笔，不无限等（F2）。
+            const DWORD r = ::WaitForSingleObject(g_workerThread, 2000);
+            if (r == WAIT_TIMEOUT) ::OutputDebugStringA("JureiSojutsu: Worker 未在 2 秒内退出，放弃等待\n");
+            ::CloseHandle(g_workerThread);
+            g_workerThread = nullptr;
+        }
     }
     return TRUE;
 }

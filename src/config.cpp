@@ -15,12 +15,14 @@ const char* const kDefault =
     "; 咒灵操术 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n"
     "\r\n"
     "[General]\r\n"
+    "Monster = 101         ; 控制的怪物：101 = 黑龙，92 = 激昂金狮子\r\n"
+    "Lang = 0              ; 招式表语言：0 = 中文，1 = English\r\n"
     "Version = 2           ; 设置文件的格式，别改\r\n"
     "ButtonStyle = PS      ; 出招表的按键名：PS 或 Xbox\r\n"
     "Toggle = L3+R3        ; 手柄：开始 / 停止操控\r\n"
     "ToggleKey = F6        ; 键盘：开始 / 停止操控\r\n"
     "Panel = Share+R3      ; 手柄：打开设置面板\r\n"
-    "PanelKey = F7         ; 键盘：打开设置面板\r\n"
+    "PanelKey = F9         ; 键盘：打开设置面板\r\n"
     "CameraHeight = 900    ; 镜头转动中心的高度\r\n"
     "CameraForward = 0     ; 转动中心前后位置（负数往尾巴挪）\r\n"
     "BodyFront = 2000      ; 镜头在头那一侧时的距离\r\n"
@@ -45,7 +47,7 @@ const char* const kDefault =
     "Invincible = 1        ; 操控时猎人无敌\r\n"
     "PartyMessage = 0      ; 开始操控时发全队消息\r\n"
     "PartyText = 黑龙由我操控 ; 消息内容（不能有分号）\r\n"
-    "AiFilter = 1          ; 进怒、被动下压、硬直、转阶段和劫火交给游戏按原本的时机触发\r\n"
+    "AiFilter = 1          ; 1 = AI 照常运行并按 AiAllow 拦截；0 = 完全跳过 AI（进怒、捕食判定需要 AI）\r\n"
     "AiAllow = 4-6,74,157-197,217-305 ; 放行的动作编号（4~6 进怒吼叫，74 被动下压，157~179 转阶段，180~197 劫火，217~305 硬直、倒地、骑乘）\r\n"
     "\r\n"
     "; 招式按键：手柄 / 键鼠 = 动作编号 条件 ; 招式名\r\n"
@@ -367,7 +369,9 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
         if (section < 0) {
             const float f = (float)std::atof(v.c_str());
             const bool on = std::atoi(v.c_str()) != 0;
-            if (k == "Version") out.version = std::atoi(v.c_str());
+            if (k == "Monster") out.monster = std::atoi(v.c_str());
+            else if (k == "Lang") out.lang = std::atoi(v.c_str());
+            else if (k == "Version") out.version = std::atoi(v.c_str());
             else if (k == "Toggle") out.toggle = ParseCombo(v);
             else if (k == "ButtonStyle") out.psButtons = Upper(v) == "PS";
             else if (k == "ToggleKey") out.toggleKey = keys::FromName(v);
@@ -431,6 +435,7 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
         unsigned phases = 0;
         while (ids >> t) {
             if (t == "\xE8\xBF\x9B\xE6\x80\x92") b.enrage = true;      // 进怒
+            else if (t == "\xE8\xBF\x9B\xE9\x80\x80\xE6\x80\x92") b.mode = kRage;   // 进退怒：切换愤怒状态
             else if (t == "\xE9\xAB\x98\xE5\x8F\xB0") b.mode = kHigh;              // 高台：切到高台招式
             else if (t == "\xE4\xB8\xA4\xE8\xB6\xB3") b.mode = kL2;               // 两足：切回两足招式
             else if (t == "\xE6\x80\x92\xE5\x89\x8D") b.rage = 0;     // 怒前
@@ -455,15 +460,14 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
     if (!out.toggleKey) out.toggleKey = VK_F6;
     // 老的配置文件没有这两行：用默认的。写了但认不出（或者清空了）就是不设
     if (!hasPanel) out.panel = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_RIGHT_THUMB;
-    if (!hasPanelKey) out.panelKey = VK_F7;
+    if (!hasPanelKey) out.panelKey = VK_F9;
     RefreshBindings(out);
     c = out;
     if (!bad.empty()) err = "第 " + bad + " 行的按键无法识别，已忽略";
     return true;
 }
 
-const Config& DefaultConfig()
-{
+const Config& DefaultConfig(){
     static const Config c = [] {
         Config d;
         std::string err;
@@ -479,6 +483,8 @@ std::string ConfigText(const Config& c)
     std::string o;
     o += "; 咒灵操术 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n";
     o += "\r\n[General]\r\n";
+    o += Line("Monster = " + std::to_string(c.monster), "控制的怪物：101 = 黑龙，92 = 激昂金狮子", W);
+    o += Line("Lang = " + std::to_string(c.lang), "招式表语言：0 = 中文，1 = English", W);
     o += Line("Version = " + std::to_string(c.version), "设置文件的格式，别改", W);
     auto kvLine = [&](const char* key, const std::string& val, const char* comment) {
         o += Line(std::string(key) + " = " + val, comment ? comment : "", W);
@@ -512,7 +518,7 @@ std::string ConfigText(const Config& c)
     kvLine("Invincible", c.invincible ? "1" : "0", "操控时猎人无敌");
     kvLine("PartyMessage", c.partyMessage ? "1" : "0", "开始操控时发全队消息");
     kvLine("PartyText", c.partyText, "消息内容（不能有分号）");
-    kvLine("AiFilter", c.aiFilter ? "1" : "0", "进怒、被动下压、硬直、转阶段和劫火交给游戏按原本的时机触发");
+    kvLine("AiFilter", c.aiFilter ? "1" : "0", "1 = AI 照常运行并按 AiAllow 拦截；0 = 完全跳过 AI（进怒、捕食判定需要 AI）");
     std::string allow;
     for (const auto& r : c.aiAllow)
         allow += (allow.empty() ? "" : ",") + std::to_string(r.first) + (r.second != r.first ? "-" + std::to_string(r.second) : "");
@@ -539,7 +545,8 @@ std::string ConfigText(const Config& c)
         for (const Binding* b : list) {
             std::string left = b->spec.empty() ? "-" : b->spec;
             if (!b->keySpec.empty()) left += " / " + b->keySpec;
-            std::string val = b->mode == kHigh ? "\xE9\xAB\x98\xE5\x8F\xB0" : b->mode == kL2 ? "\xE4\xB8\xA4\xE8\xB6\xB3" : "";
+            std::string val = b->mode == kHigh ? "\xE9\xAB\x98\xE5\x8F\xB0" : b->mode == kL2 ? "\xE4\xB8\xA4\xE8\xB6\xB3"
+                              : b->mode == kRage ? "\xE8\xBF\x9B\xE9\x80\x80\xE6\x80\x92" : "";
             for (std::size_t i = 0; i < b->seq.size(); ++i) val += (i ? "," : "") + std::to_string(b->seq[i]);
             const std::string ph = PhaseText(b->phases);
             if (!ph.empty()) val += " " + ph;
@@ -570,12 +577,13 @@ bool SaveConfig(const std::wstring& path, const Config& c)
     return ok;
 }
 
-bool LoadConfig(const std::wstring& path, Config& c, std::string& err)
+bool LoadConfig(const std::wstring& path, Config& c, std::string& err, bool createDefault)
 {
     HANDLE f = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     std::string text;
     if (f == INVALID_HANDLE_VALUE) {
         if (::GetLastError() != ERROR_FILE_NOT_FOUND) { err = "配置文件读取失败"; return false; }
+        if (!createDefault) { err = "配置文件不存在"; return false; }
         text = kDefault;
         HANDLE w = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
         if (w != INVALID_HANDLE_VALUE) {
@@ -593,4 +601,14 @@ bool LoadConfig(const std::wstring& path, Config& c, std::string& err)
         if (text.size() >= 3 && (unsigned char)text[0] == 0xEF) text.erase(0, 3);
     }
     return ParseConfig(text, c, err);
+}
+
+// 招式名在配置里写成「中文 / English」：按语言只取一半，别同时显示两种
+std::string DisplayLabel(const std::string& label, int lang)
+{
+    const std::size_t p = label.find(" / ");
+    if (p == std::string::npos) return label;
+    const std::string a = label.substr(0, p), b = label.substr(p + 3);
+    if (lang == 1) return b.empty() ? a : b;
+    return a.empty() ? b : a;
 }

@@ -41,6 +41,7 @@ constexpr std::uintptr_t kPlayerCamera = 0x7690;          // [玩家+0x7690] = u
 constexpr std::uintptr_t pMonsterArray = EXE + 0x500CF40;
 constexpr std::uintptr_t kMonType = 0x12280;              // u32，黑龙 = 101
 constexpr std::uint32_t kFatalis = 101;
+constexpr std::uint32_t kFuriousRajang = 92;   // 激昂金狮子（SharpPluginLoader MonsterType）
 
 // ---- 实体 ----
 constexpr std::uintptr_t kPos = 0x160;                    // float x, y, z
@@ -53,6 +54,7 @@ constexpr std::uintptr_t kAnimLayer = 0x468;              // [+0x468] → 动画
 constexpr std::uintptr_t kAiData = 0x12278;               // [+0x12278] → AI 数据
 constexpr std::uintptr_t kForceActionId = 0x18938;
 constexpr std::uintptr_t kRageActive = 0x1BE44;           // int，非 0 = 发怒中（发怒状态结构 +0x13C）
+                                                          // 按黑龙实测；金狮子沿用此偏移，退怒已加多帧抑制与日志，若无效需重测
 constexpr std::uintptr_t kRageState = 0x1BD08;            // 发怒状态结构（内嵌在怪物里）
 constexpr std::uintptr_t kHealth = 0x7670;                // [+0x7670] → 血量：+0x64 当前，+0x60 最大
 constexpr std::uintptr_t kTargetPoint0 = 0x1D710;          // 招式瞄准用的目标点 0（float x, y, z）；N 号 = +N*0x20        // ForceAction 用的动作编号

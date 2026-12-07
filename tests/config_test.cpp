@@ -135,8 +135,8 @@ int main()
         for (const auto& b : k)
             for (int vk : b.keys) noWasd &= !keys::IsMove(vk) && vk != VK_TAB;
     CHECK(noWasd, "招式不占 WASD 和 Tab");
-    CHECK(c.panel == (XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_RIGHT_THUMB) && c.panelKey == VK_F7 && c.toggleKey == VK_F6,
-          "打开设置：Share+R3 / F7；开关：F6");
+    CHECK(c.panel == (XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_RIGHT_THUMB) && c.panelKey == VK_F9 && c.toggleKey == VK_F6,
+          "打开设置：Share+R3 / F9；开关：F6");
     CHECK(c.invincible && !c.partyMessage && !c.partyText.empty(), "默认无敌开、全队消息关（内容：%s）", c.partyText.c_str());
 
     // ---- 写回：默认配置原样写出来就是默认文件本身 ----
@@ -219,6 +219,59 @@ int main()
         Config u2;
         ParseConfig(ConfigText(u), u2, e);
         CHECK(u2.version == kConfigVersion && u2.keys[kHigh].size() == 9, "升级后存盘再读回一致");
+    }
+
+    // ---- 金狮子配置：Lang / kRage / DisplayLabel / 三表键位唯一性 ----
+    {
+        std::string e;
+        const char* kRaj =
+            "[General]\r\n"
+            "Monster = 92\r\n"
+            "Lang = 1\r\n"
+            "Version = 2\r\n"
+            "AiFilter = 1\r\n"
+            "AiAllow = 41\r\n"
+            "\r\n"
+            "[L2]\r\n"
+            "- / Mouse1 = 52 ; 气功波 / KIAI_BEAM\r\n"
+            "- / T = 进退怒 ; 进怒 / 退怒切换 / RAGE TOGGLE\r\n"
+            "\r\n"
+            "[L4]\r\n"
+            "- / Mouse1 = 52 ; 气功波 / KIAI_BEAM\r\n"
+            "- / K = 96 ; 进红手 / PUMP_UP\r\n"
+            "\r\n"
+            "[Fly]\r\n"
+            "- / Mouse1 = 325 ; 激昂气功波 / EX_KIAI_BEAM\r\n";
+        Config r;
+        CHECK(ParseConfig(kRaj, r, e) && e.empty(), "金狮子配置解析（%s）", e.c_str());
+        CHECK(r.monster == 92 && r.lang == 1 && r.keys[kL2].size() == 2 && r.keys[kL4].size() == 2 &&
+              r.keys[kFly].size() == 1, "金狮子：怪物=92、英文、三表键位数正确");
+        CHECK(AiAllowed(r, 41) && !AiAllowed(r, 42), "金狮子 AiAllow=41 只放行吼叫");
+        const Binding* rage = nullptr;
+        for (const Binding& b : r.keys[kL2]) if (b.mode == kRage) rage = &b;
+        CHECK(rage && rage->seq.empty(), "进退怒键写回为 kRage 模式且没有动作编号");
+        CHECK(ConfigText(r).find("进退怒") != std::string::npos, "kRage 写回仍是「进退怒」");
+        CHECK(DisplayLabel("气功波 / KIAI_BEAM", 0) == "气功波" &&
+              DisplayLabel("气功波 / KIAI_BEAM", 1) == "KIAI_BEAM", "DisplayLabel 按语言只取一半");
+        CHECK(DisplayLabel("吼叫", 1) == "吼叫", "没有「 / 」的招式名原样显示");
+        // 每张表内按键唯一
+        bool uniq = true;
+        for (int s = 0; s < kTables; ++s)
+            for (std::size_t i = 0; i < r.keys[s].size() && uniq; ++i)
+                for (std::size_t j = i + 1; j < r.keys[s].size(); ++j)
+                    if (r.keys[s][i].keys == r.keys[s][j].keys && !r.keys[s][i].keys.empty()) uniq = false;
+        CHECK(uniq, "金狮子三张表内每组按键只对应一招");
+    }
+    // ---- 缺文件时 createDefault=false 不写黑龙默认 ----
+    {
+        std::string e;
+        const std::wstring missing = std::wstring(tmp) + L"fc_rajang_missing.ini";
+        DeleteFileW(missing.c_str());
+        Config r;
+        CHECK(!LoadConfig(missing, r, e, false) && e.find("不存在") != std::string::npos,
+              "金狮子配置缺失时明确报错（%s）", e.c_str());
+        CHECK(::GetFileAttributesW(missing.c_str()) == INVALID_FILE_ATTRIBUTES,
+              "拒绝创建文件，不用黑龙默认键位顶替");
     }
 
     DeleteFileW(path.c_str());
